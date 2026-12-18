@@ -37,7 +37,7 @@ empty. Two halves:
   shift-add offset is (H'−1)·P (mod 2^9) while the requests may be raised (`a_yofs`),
   under any configuration change and any frame start, end or abandon.
 - Mutations: 25 in `proof.json`, each killed. `lreq_nxt_lut_mode` (the LUT request
-  announced one cycle ahead without its `lut_mode` term) replaces `lreq_nxt_req_on`, which
-  was equivalent: `req_on_i` and `req_on_nxt_i` differ only in the cycles
+  announced one cycle ahead without its `lut_mode` term) stands where a `req_on` mutation
+  would be equivalent, and so unkillable: `req_on_i` and `req_on_nxt_i` differ only in the cycles
   `refresh_active_i` rises or falls, where the backend is flushing and `raw_valid_nxt_i`
   is 0.

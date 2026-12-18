@@ -1450,7 +1450,7 @@ static void setup_fifo(uint32_t dif_type, uint32_t cfg2_extra, unsigned fifo_aw)
     m.depth  = 1u << fifo_aw;
     m.gpu_en = false;
     model_reset();
-    RW(regs.ID)         = 0x00010000u;
+    RW(regs.ID)         = 0x01000000u;
     RW(regs.CFG)        = model_cfg(dif_type);
     RW(regs.CFG2)       = model_cfg2(fifo_aw) | cfg2_extra;
     RW(regs.DPI.CAPS)   = (dif_type == BLNS_DIF_DPI || dif_type == BLNS_DIF_HDMI) ? model_dpi_caps() : 0u;

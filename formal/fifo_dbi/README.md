@@ -1,6 +1,7 @@
 # fifo_dbi — the DBI parameter FIFO
 
-`blns_dbi_fifo` (16 × 16 bits), asynchronous and synchronous reset, every input free (a
+`blns_dbi_fifo` at `DW = 16` (16 × 16 bits; the 8-bit build of the SPI-only driver, `DW = 8`,
+is not a task), asynchronous and synchronous reset, every input free (a
 push while full is dropped: `DIF_PARAM` to a full FIFO, `PARAM_OVFL`; a pop while empty is
 ignored; push and pop may come together). It is the DBI driver's only FIFO.
 

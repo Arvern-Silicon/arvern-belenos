@@ -263,6 +263,7 @@ wire [10:0] ccsr_bank_unused;
 wire [63:0] ccsr_reg_sel_unused;
 wire [31:0] ccsr_wdata_unused;
 wire        ccsr_wen_unused;
+wire        ccsr_ren_unused;
 
 arvern #(
     .RV32E_EN            ( 0 ),
@@ -317,6 +318,7 @@ arvern #(
     .ccsr_reg_sel_o        ( ccsr_reg_sel_unused   ),
     .ccsr_wdata_o          ( ccsr_wdata_unused     ),
     .ccsr_wen_o            ( ccsr_wen_unused       ),
+    .ccsr_ren_o            ( ccsr_ren_unused       ),
 
     .data_hmaster_o        ( data_hmaster_unused   ),
     .dbg_debug_mode_o      ( dbg_mode_unused       ),

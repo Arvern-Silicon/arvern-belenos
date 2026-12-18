@@ -36,12 +36,13 @@ persona) at 111 MHz, a frame takes 9.04 ms on average without a GPU
 images, × 3.5 on images with an alpha channel, × 3.1 on a translucent overlay and × 1.9
 on screen-sized text. The GPU then draws the translucent fills, images and layers, the
 ARGB8888 images (staged in its VRAM pool as RGB565A8) and every glyph exactly as LVGL
-does, and the rotated images approximately, within 2 of LVGL's values per RGB565
-field here (the draw unit's opt-in `approx` TRANSFORM, which this bench runs; every other scene draws
-LVGL's pixels exactly; with `approx` 0, every pixel LVGL's, 5.27 ms: × 1.71). Without blending (`essential`, `classic`) the GPU draws only
-opaque shapes (the straight parts of rounded ones), RGB565 images staged in the pool
-and layers in it: 8.6 ms, × 1.05, up to × 1.45 on the image scenes,
-the same pixels as LVGL's. The frame time left is the CPU's: LVGL's object tree, styles
+does. It draws the rotated images approximately, within 2 of LVGL's values per RGB565
+field here: this is the draw unit's opt-in `approx` TRANSFORM, which this bench runs,
+and every other scene draws LVGL's pixels exactly. With `approx` 0, every pixel is
+LVGL's and a frame takes 5.27 ms: × 1.71. Without blending (`essential`, `classic`) the
+GPU draws only opaque shapes (the straight parts of rounded ones), RGB565 images staged
+in the pool and layers in it: a frame takes 8.6 ms, × 1.05 (up to × 1.45 on the image
+scenes), with the same pixels as LVGL's. The frame time left is the CPU's: LVGL's object tree, styles
 and draw tasks, text layout, and what the GPU cannot draw at all (ARGB8888 layers,
 anti-aliased corners and arcs: [what is not offloaded](lvgl_guide.md#43-what-each-persona-offloads)).
 At 800 × 480 the picture is the same: 21.9 ms per frame without a GPU, 10.7 to 10.8 ms with
@@ -77,27 +78,21 @@ software baseline is `light` (no GPU: LVGL's software renderer draws everything,
 the VRAM window); the other personas draw with the [LVGL driver](lvgl_guide.md)'s GPU draw
 unit and its [extensions](lvgl_guide.md#42-extensions), with `approx` GRAD | TRANSFORM:
 the gradients and the rotated and scaled images of the personas that can draw them
-round as the GPU does (the blended draws are exact in every mode). **Compare these figures with LVGL 9 results
+follow the GPU's rounding (the blended draws are exact in every mode). **Compare these figures with LVGL 9 results
 only**: the v8 benchmark has other scenes.
 
 ### 2.1 Conditions
 
 | | |
 |---|---|
-| CPU | aRVern in its **Performance persona**, exactly as the arvern repository defines and publishes it (`sim/rtl_sim/bin/rtl_sweep_configs.py`, persona `performance`; [arvern benchmarking guide §1.2](https://github.com/Arvern-Silicon/arvern/blob/main/doc/benchmarking_guide.md#12-arvern-personas)): RV32I, M (one-cycle multiplier, radix-8 12-cycle divider), Zba, Zbb, Zbs, Zbc, Zca, Zcb, Zicsr, Zicntr; no taken-branch bubble (`SINGLE_CYCLE_BRANCH = 1`); M, S and U modes with 4 PMP entries (the firmware runs in M-mode); no Zihpm, no debug module (performance-neutral). The bench times with its own memory-mapped cycle counter (Zicntr is there but unused). The CPU's own speed is documented with the core ([arvern benchmarking guide](https://github.com/Arvern-Silicon/arvern/blob/main/doc/benchmarking_guide.md)) |
-| Clock | one clock for the CPU, the buses and Belenos; times at **111 MHz** (9.0 ns, the period Belenos meets in every configuration in [synthesis](synthesis_guide.md#11-sweep-conditions)); cycles are given too |
+| CPU | aRVern in its **Performance persona**, exactly as the arvern repository defines and publishes it (`sim/rtl_sim/bin/rtl_sweep_configs.py`, persona `performance`; [arvern benchmarking guide §1.2](https://arvern-silicon.com/docs/core/benchmarking_guide/#12-arvern-personas)): RV32I, M (one-cycle multiplier, radix-8 12-cycle divider), Zba, Zbb, Zbs, Zbc, Zca, Zcb, Zicsr, Zicntr; no taken-branch bubble (`SINGLE_CYCLE_BRANCH = 1`); M, S and U modes with 4 PMP entries (the firmware runs in M-mode); no Zihpm, no debug module (performance-neutral). The bench times with its own memory-mapped cycle counter (Zicntr is there but unused). The CPU's own speed is documented with the core ([arvern benchmarking guide](https://arvern-silicon.com/docs/core/benchmarking_guide/)) |
+| Clock | one clock for the CPU, the buses and Belenos; times given at **111 MHz** (9.0 ns), the measurement clock; cycles are given too |
 | Memories | behavioural, **zero wait state**: 4 MB of code memory (code, read-only data: the benchmark's images and fonts, at the CPU's instruction and data ports) and 1 MB of data memory (LVGL's 128 KB pool, the stack). An FPGA board is slower (the Tang Console adds wait states to the data reads from the program memory) |
 | VRAM | the single-port VRAM macro model, `VRAM_RD_LAT` = 1, `VRAM_RD_REG_EN` = 0 (the defaults): a VRAM-window read takes 2 wait states unless the read-ahead word has it, a write none ([VRAM window](memory_and_ahb.md#2-vram-window)); `VRAM_WORDS` = W × H (two RGB565 frames): the frame, and the draw unit's pool in the second frame's room (W × H × 2 bytes: 255 KB at 480 × 272, 750 KB at 800 × 480) |
 | Display | the built-in DPI driver (`DIF_TYPE = 4`, on the system clock, no scaler) and the bench's DPI panel model, the refresh on all the time: at 480 × 272, 535 × 298 pixels per frame and `CLK_DIV` 11 (9.25 MHz pixel clock, 58.0 Hz); at 800 × 480, 928 × 525 and `CLK_DIV` 3 (27.75 MHz, 57.0 Hz). The panel timings are the driver's presets `BLNS_DPI_480X272` and `BLNS_DPI_800X480` |
 | Belenos | the personas of `sim/rtl_sim/bin/rtl_configs.py`, every other parameter at its default; the driver built with each persona's [platform header](driver_guide.md#21-platform-header-optional) |
-| LVGL | v9.6.0 from the release archive (SHA-256 checked), RGB565, the [`lv_belenos.c`](lvgl_guide.md) driver in DIRECT mode (LVGL renders into the one frame the refresh shows), its GPU draw unit on in every persona with a GPU, with its three [extensions](lvgl_guide.md#42-extensions) built (`LV_BELENOS_USE_CORNERS`, `_POOL`, `_APPROX`), the pool above with LVGL's layers in it, and **`approx` = GRAD \| TRANSFORM: the GPU's gradients and image transforms on**, as a user who accepts the GPU's rounding would run it ([what each persona offloads](lvgl_guide.md#43-what-each-persona-offloads): `essential` neither, `classic` the gradients and nearest-sampled opaque RGB565 transforms, `performance` and `ultra` both, the transforms bilinear); the blending (`performance`, `ultra`) is exact, LVGL's own rule (`MIX5`), in every mode; LVGL's default configuration but for the [deviations](#25-deviations-from-the-unmodified-benchmark) |
-| Compiler | xPack `riscv-none-elf-gcc` 15.2.0, `-O2 -march=rv32imc_zbb_zba_zbs_zbc_zcb_zicsr_zifencei -mabi=ilp32 -ffunction-sections -fdata-sections` (the persona's `-march`, as the arvern repository derives it), newlib-nano, no LTO; **LVGL's code pinned**: linked whole and placed first, at a fixed address (`bench/lvgl_bench/sw/link.ld`), so that it is the same bytes at the same address in every persona and option, since otherwise the size of the code that differs (the driver, the glue, the bench's main) moves LVGL's loops across the CPU's 4-byte fetch words and its cycles by a few per cent |
-
-The bench ran earlier on the Tang Console 138K's core (RV32E, 33-cycle divider, one bubble
-per taken branch); this core takes 12 to 15 % fewer cycles per frame
-in every persona (a third fewer on "Rotated ARGB images": LVGL's image transform and its divisions),
-and the speed-ups of the personas stayed within 0.04 of what they were there (measured
-before the per-pixel alpha and bilinear sampling).
+| LVGL | v9.6.0 from the release archive (SHA-256 checked), RGB565, the [`lv_belenos.c`](lvgl_guide.md) driver in DIRECT mode (LVGL renders into the one frame the refresh shows), its GPU draw unit on in every persona with a GPU, with its three [extensions](lvgl_guide.md#42-extensions) built (`LV_BELENOS_USE_CORNERS`, `_POOL`, `_APPROX`), the pool above with LVGL's layers in it, and **`approx` = GRAD \| TRANSFORM: the GPU's gradients and image transforms on**, as a user who accepts the GPU's rounding would run it ([what each persona offloads](lvgl_guide.md#43-what-each-persona-offloads): `essential` neither, `classic` the gradients and nearest-sampled opaque RGB565 transforms, `performance` and `ultra` both, the transforms bilinear); the blending (`performance`, `ultra`) is exact, LVGL's own rule (`MIX5`), in every mode; LVGL's default configuration except for the [deviations](#25-deviations-from-the-unmodified-benchmark) |
+| Compiler | xPack `riscv-none-elf-gcc` 15.2.0, `-O2 -march=rv32imc_zbb_zba_zbs_zbc_zcb_zicsr_zifencei -mabi=ilp32 -ffunction-sections -fdata-sections` (the persona's `-march`, as the arvern repository derives it), newlib-nano, no LTO; **LVGL's code pinned**: linked whole and placed first, at a fixed address (`bench/lvgl_bench/sw/link.ld`), so that it is the same bytes at the same address in every persona and option, since otherwise the size of the code that differs (the driver, the glue, the bench's main) moves LVGL's loops across the CPU's 4-byte fetch words and changes its cycle counts by a few per cent |
 
 ### 2.2 Method
 
@@ -116,7 +111,7 @@ before the per-pixel alpha and bilinear sampling).
   "Avg. time (render + flush)". The first frame of each scene (its set-up, a
   whole-screen redraw) is left out, as the benchmark leaves out its first measurement of a
   scene. The frame rate is 111 MHz / the cycles per frame: the rate the system can draw,
-  where LVGL's FPS stops at 1000 / `LV_DEF_REFR_PERIOD` (30).
+  whereas LVGL's FPS stops at 1000 / `LV_DEF_REFR_PERIOD` (30).
 - **The GPU's part** comes from the bench's counters on Belenos's VRAM arbiter (writes by
   the GPU and by the VRAM window, the refresh's reads) and on the GPU's busy flag, over
   each frame's rendering.
@@ -251,7 +246,7 @@ into the frame): the choice of the baseline, measured.
 **The pixels against the software renderer's**: each scene's third frame dumped from
 the VRAM by every GPU persona, against `light`'s; the pixels that differ, and the
 largest difference of an RGB565 field (R, G, B; of 31, 63, 31). `essential` and
-`classic` draw exactly LVGL's pixels; `performance` and `ultra` too, but for the
+`classic` draw exactly LVGL's pixels; `performance` and `ultra` too, except for the
 rotated images (`approx` TRANSFORM: bilinear, within the bound of the
 [extensions](lvgl_guide.md#42-extensions)):
 
@@ -441,9 +436,9 @@ defaults as follows (`bench/lvgl_bench/sw/lv_conf.h` holds the whole list):
 - **Where the time goes.** Without a GPU, half of the CPU's cycles are LVGL's software
   renderer (its RGB565 colour blend alone a quarter: text, fills, translucency), a
   quarter LVGL's object tree, styles, events and draw tasks, an eighth text layout and
-  glyph look-up ([profile](#23-results-at-480--272)). The GPU personas take the
-  renderer's part they can draw and leave the rest: with blending (`performance`,
-  `ultra`) the renderer falls from 1.42 G to 0.36 G cycles of the run (now anti-aliased
+  glyph look-up ([profile](#23-results-at-480--272)). The GPU personas take over
+  the part of the renderer they can draw and leave the rest: with blending (`performance`,
+  `ultra`) the renderer falls from 1.42 G to 0.36 G cycles of the run (what remains: anti-aliased
   corners, arcs, masks and ARGB8888 layers), and LVGL's own work (0.75 G) and text
   layout (0.36 G) become most of the frame time; the driver and its draw unit take 9 %
   (the GPU commands, the glyph and image look-ups, and waits for FIFO room behind long
@@ -461,7 +456,7 @@ defaults as follows (`bench/lvgl_bench/sw/lv_conf.h` holds the whole list):
   what moves the benchmark: `performance` and `ultra` also draw the translucent fills,
   borders, images and layers, every label and every image with an alpha channel,
   rotated ones included, × 1.95 to × 2.04 on average and up to × 8.5 ("Rotated ARGB
-  images"). `ultra`'s 32-word FIFO, triangles and the rest give nothing more here (LVGL
+  images"). `ultra`'s 32-word FIFO and triangles give nothing more here (LVGL
   has no task they map: [what is not offloaded](lvgl_guide.md#43-what-each-persona-offloads)).
 - **Text** gains × 1.4 to × 2.1 with blending: each glyph is one `EXEC_EXPAND MASK`
   from its 4-bpp coverage mask, staged in the pool at its first use; LVGL's line
@@ -474,13 +469,11 @@ defaults as follows (`bench/lvgl_bench/sw/lv_conf.h` holds the whole list):
   per-pixel alpha (`performance`, `ultra`): each is converted once into an RGB565A8
   block of the pool (LVGL's own truncation of the colours) and then drawn by a GPU copy
   with its alpha plane, exactly as LVGL blends it: "Multiple ARGB images" × 3.5 to
-  × 3.7, and the containers and the widgets demo, which show them too, take 4 to 30 %
-  less time than before. "Rotated ARGB images" (`approx` TRANSFORM): LVGL's transform set-up
+  × 3.7; the containers and the widgets demo show them too. "Rotated ARGB images" (`approx` TRANSFORM): LVGL's transform set-up
   replicated by the draw unit, one bilinear `EXEC_TEXRECT` per 64 × 64 tile with
   transparent taps outside the image, × 7.9 at 480 × 272 and × 8.5 at 800 × 480: the
   scene that cost the most without a GPU (LVGL's transform, its divisions and its
-  ARGB8888 blend) now takes a third of the average frame (1.5 ms against 4.6) where it took twice
-  it. Without blending
+  ARGB8888 blend) takes a third of the average frame (1.5 ms against 4.6). Without blending
   (`essential`, `classic`) these scenes stay at × 1.01 to × 1.04.
 - **The baseline.** `light` draws in DIRECT mode through the VRAM window: the window costs
   little (its wait cycles are about 1 % of the frame time: the read-ahead serves LVGL's
@@ -502,34 +495,11 @@ defaults as follows (`bench/lvgl_bench/sw/lv_conf.h` holds the whole list):
   and up to the whole contrast at the image's edge, where LVGL or the GPU may skip the
   pixel; the largest difference the host test measured in its scenes is (2, 7, 2).
   With `--approx 0` (no transform, no gradient by the GPU) every dumped frame of
-  `performance` is identical to `light`'s, at 5.27 ms per frame (× 1.71; before the alpha copy
-  and `MIX5` the exact mode drew only what `essential` draws, × 1.06): the exact draws alone, the rotated images back on
+  `performance` is identical to `light`'s, at 5.27 ms per frame (× 1.71): the exact draws alone, the rotated images back on
   the CPU (11.6 ms, × 1.03).
-- **Before the alpha copy and bilinear sampling.**
-  The previous results (the same bench, `approx` BLEND \| GRAD, the blending then
-  approximate; LVGL's code not yet pinned) against these, ms per frame:
-
-  | | `light` | `essential` | `classic` | `performance` | `ultra` |
-  |---|---:|---:|---:|---:|---:|
-  | 480 × 272, before | 9.25 | 8.76 (× 1.06) | 8.58 (× 1.08) | 5.88 (× 1.57) | 5.83 (× 1.59) |
-  | 480 × 272, now | 9.04 | 8.59 (× 1.05) | 8.60 (× 1.05) | 4.63 (× 1.95) | 4.61 (× 1.96) |
-  | 800 × 480, before | 21.4 | 20.4 (× 1.05) | 20.8 (× 1.03) | 14.2 (× 1.50) | 14.3 (× 1.50) |
-  | 800 × 480, now | 21.9 | 20.8 (× 1.05) | 20.8 (× 1.05) | 10.8 (× 2.03) | 10.7 (× 2.04) |
-
-  `light`, `essential` and `classic` draw the same frames as before with the same
-  work: their times differ from the previous ones by up to 2.3 % (`light` 2.2 % faster
-  at 480 × 272 and 2.3 % slower at 800 × 480, `essential` 1.9 % faster and 1.7 %
-  slower), by the placement of LVGL's code, which then moved with the size of the
-  code linked before it (the bench's main, the driver and the glue) and which the
-  bench now pins (for `light` at 480 × 272, checked to the cycle: its firmware rebuilt
-  with the previous driver and glue gave the previous count on this RTL); the
-  speed-ups of `essential` and `classic` moved with it.
-  `performance` and `ultra` are 21 % faster at 480 × 272 and 24 to 25 % at 800 × 480,
-  all of it on the scenes with ARGB8888 images (above), and draw LVGL's exact pixels
-  where they differed by up to 2 per field in every scene before (the blending).
-  The pinning fixes one placement of LVGL's code, the same in every build, so that the
-  personas are compared on the same code; another placement would move the figures
-  again, by up to the few per cent seen here, most where the software renderer runs.
+- **Code placement.** LVGL's code is pinned at one placement, the same in every build, so
+  that the personas are compared on the same code; another placement moves the figures by
+  up to a few per cent, most where the software renderer runs.
 - **Compared with published LVGL 9 figures**, these are the frames of a system that keeps
   up with the 30 Hz refresh ([method](#22-method)); a system slower than that renders fewer
   frames, each with more change. The memories are zero-wait, which an FPGA or a
@@ -561,6 +531,20 @@ cycle. The main ones at 16 bpp:
 Each primitive costs about ten GPU cycles on top of its pixels, and its command words one
 CPU store each: the GPU pays off from runs of about a dozen pixels.
 
+The immediate source of the [LVGL draw unit](lvgl_guide.md#41-images-in-the-cpus-memory)
+costs the CPU about 8.6 cycles a pushed word, plus about 310 per push (the call, its
+command words and its FIFO checks), against about 2.4 cycles a word plus about 50 a row
+for the software renderer's copy (`lv_memcpy` row by row into the frame). Measured in the
+[LVGL bench](#2-lvgl-benchmark) (`bench/lvgl_bench`: the classic persona, a FIFO of 8
+words, its aRVern core at `-O2` and 111 MHz, the image in its zero-wait data memory, the
+refresh running), timing `blns_gpu_blit_imm` and the row copies of images of 1 to 1024
+words with the bench's cycle counter, the GPU idle at each push's start.
+
+Measured separately on the Tang Console: LVGL's per-image work (the decoder, the blend
+set-up) is about 1100 cycles, and an image pushed in one piece is drawn faster or slower
+than by the software renderer as follows: 16 × 16 is drawn 32 µs faster, 32 × 32 3 µs
+faster, 64 × 32 73 µs slower.
+
 ---
 
 ## 4. Reproducing the results
@@ -591,5 +575,5 @@ figures again.
 - [lvgl_guide.md](lvgl_guide.md) — the LVGL driver and its GPU draw unit: what the GPU draws
 - [gpu_commands.md](gpu_commands.md#24-performance) — the GPU's cycles per pixel
 - [integration_guide.md](integration_guide.md#21-personas) — the personas
-- [synthesis_guide.md](synthesis_guide.md) — the area of each persona, at the 9.0 ns period used here
+- [synthesis_guide.md](synthesis_guide.md) — the area of each persona
 - [simulation_guide.md](simulation_guide.md#9-lvgl-benchmark-bench) — the benchmark bench

@@ -44,8 +44,8 @@ stream, and the panel models that rebuild the image the panel receives.
 on the free-running clock instead of the gated `hclk`, the other placement the
 integration guide allows.
 
-Always on, in every test (`contract_check.v`), each violation an `ERROR:` line that fails
-the test:
+These checks are always on, in every test (`contract_check.v`); each violation is an
+`ERROR:` line that fails the test:
 
 - **AHB-Lite port contract**, both ports, on every `hclk` edge: `hreadyout` and `hresp`
   never X; `hreadyout` high and OKAY with no data phase in progress; an ERROR is two
@@ -63,6 +63,8 @@ the test:
 - **Outputs**: no X on a control output once the reset is done, nor on a data bus while
   it is qualified (`dpi_rgb_o` with DE, the BDI pixel with its valid, the BDI register
   bus with its select, `lcd_d_o` while driven).
+- **Register invariants**: a bench shadow of each register removed by an area merge,
+  loaded as the removed register was, equals the source that replaces it.
 
 At the end of every test (and of a skip) the model counters that are not already in the
 error count fail it too: the 8080 and SPI panel models' protocol anomalies
@@ -81,9 +83,9 @@ The other models and checkers in `bench/verilog/`:
 | `dpi_panel_model.v` | DPI panel: samples `dpi_*` on the panel clock with the polarities a test sets and rebuilds the image |
 | `tmds_rx_model.v` | TMDS receiver check (`DIF_TYPE = 5`): decodes `tmds_o` and compares it with the DPI pins (video, control and island periods) |
 | `ddc_eeprom_model.v` | the monitor side of the DDC: an I2C EEPROM holding a test EDID |
-| `i2s_src_model.v` | I2S clock master and audio source for the HDMI audio input |
+| `i2s_src_model.v` | I2S clock controller and audio source for the HDMI audio input |
 | `vram_shadow.v` | a shadow of the VRAM and pipelined bus drivers for the stress tests (whole-VRAM compare) |
-| `vram_arb_check.v` | passive VRAM-arbiter checker, always on: grants, read valids and tags, priority, the refresh slot's request held until granted |
+| `vram_arb_check.v` | passive VRAM-arbiter checker, always on: grants, read valids and tags, priority, the refresh slot's request held until granted, the GPU port's one read in flight |
 | `gpu_inv_check.v` | GPU invariants the RTL relies on instead of a register or a bit, always on: the decoder fields stable from S_LAT (set-up busy, engine drawing without run-ahead), the engine's fill colour stable while busy, no set-up state of a feature not built, set-up value ranges where read (box offsets, first pixel, multiplier operands, gradient remainder), pixel-aligned source rotations and DST-remap offsets, the cache's word below 2^VRAM_AW, the list request and the destination pitch against reference counters, the `GPU_FIFO_LOW` event against a reference (`FREE` crossing `THRESH`, the write re-arm), a pending `DISCARD` marker holding the room (`FREE` 0, `FULL`, no push taken), an `ERR_CAUSE` 5 raised by stage F leaving no older pixel unmerged (W holding a pixel it does not take in the cycle, L busy) |
 | `contract_check.v` | the always-on contract monitors above, and the end-of-test fold of the model counters |
 | `perf_monitor.v` | passive cycle counters (VRAM grants per requester, GPU busy cycles), the `PERF:` line of a test |
@@ -131,8 +133,8 @@ implements the [command set](gpu_commands.md#26-alpha-planes-rgb565a8) as writte
 `gpu_perf` measures the RGB565A8 and bilinear rows of the
 [performance table](gpu_commands.md#24-performance) (the slope between a 16 × 8 and a
 48 × 8 rectangle, floor and ceiling at read latency 1, the floor above), and
-`gpu_retain`, `gpu_causes`, `gpu_nofx_err` and `gpu_rstream` take the new settings and
-causes. The personas `performance` and `ultra` (bilinear and blending), the configurations
+`gpu_retain`, `gpu_causes`, `gpu_nofx_err` and `gpu_rstream` take the RGB565A8 and bilinear
+settings and causes. The personas `performance` and `ultra` (bilinear and blending), the configurations
 `classic_bil`, `blend_nomplane`, `bil_noxy` and `ultra_rdlat3` ([simulation
 guide](simulation_guide.md#4-configurations-and-tiers)) run them with and without
 blending, the mask plane and x/y, and behind a three-cycle VRAM macro.
@@ -160,7 +162,7 @@ it against the reference model of `bench/verilog/gpu_model.v`.
   (random alpha offsets), `MIX5`, the texture filter (`BILINEAR`, `TBORDER`, clamp, wrap),
   `FENCE` (tag, `AUTO`, `IRQ`), `RESET_STATE` and `WAIT_REFR_DONE` (before a flush).
   Reserved and ignored bits are set at random (not `SET_ALPHA` [9], which is `MIX5`). A quarter of the segments run as a `CALL` list. A setting is sent only
-  when the next primitive needs another value than the GPU holds, so nothing is re-sent
+  when the next primitive needs a different value from the one the GPU holds, so nothing is re-sent
   after a flush; a segment after a flush may start with a bare `EXEC` on the kept
   settings.
 - **Injections**, at random points of the push stream and random cycles: `CLEAR_ERR`,
@@ -181,7 +183,7 @@ it against the reference model of `bench/verilog/gpu_model.v`.
   causes in their precedence with the record, lists read from VRAM, every `EXEC`
   through the drawing models. An immediate rectangle a marker abandons must have left
   a prefix of its writes.
-- **Observation boundary.** The model decodes up to where the GPU had got: at a flush,
+- **Observation boundary.** The model decodes up to the point the GPU had reached: at a flush,
   `GPU_STAT.USED`, `LIST` and `GPU_LIST` as a register read in the flush's first cycle
   would return them; elsewhere the registers are read. After a flush (or an
   `ERR_CAUSE` 5 fault) the primitives still in flight must have left a prefix of the
@@ -198,9 +200,9 @@ it against the reference model of `bench/verilog/gpu_model.v`.
   `rs_err_c4_line`), the alpha and bilinear bins (`rs_a8_copy`, `rs_a8_tex`, `rs_mix5`,
   `rs_bil`, `rs_bil_a8`, `rs_bil_tborder`, `rs_bil_clamp`, `rs_bil_wrap`, `rs_err_c2_a8`,
   `rs_err_c1_a8_mplane`, `rs_err_c1_a8_imm`, `rs_err_c2_bil`, `rs_fl_abort_bil`,
-  `rs_fl_clr_bil`), and the injections. `RS_COVER_BINS` in `sim_configs.py` makes the
-  crosses the stream reliably reaches mandatory for the full sweep; `RS_T1_BINS`, which
-  every seed reaches, also for a single configuration.
+  `rs_fl_clr_bil`), and the injections. `RS_COVER_BINS` in `sim_configs.py` lists the
+  crosses the stream reliably reaches, mandatory for the full sweep; `RS_T1_BINS`, which
+  every seed reaches, are mandatory for a single configuration too.
 - **Runs.** One seed per configuration in T3 (every configuration with a GPU and a VRAM
   of 38 400 words or more, the clock-gate, free-running-macro, poisoned-read and
   no-run-ahead crosses included); in T1 in the default, ultra and Tang HDMI builds; in T2 the personas and deployed builds plus `sim_rs_classic`,
@@ -219,7 +221,7 @@ zero-wait / wait-state / ERROR transfers on each port, every window access size,
 panel PHYs, both clock-request states, the arbiter's priority cases, DPI frames and
 underflow, the HDMI video lines, InfoFrames, audio and two-packet islands, and the GPU's
 RGB565A8 and bilinear cases (an alpha factor of 0, 256 and between, the alpha read-ahead
-hit, 1 to 4 taps a pixel, the taps dropped, each tap-cache entry hit and missed, an
+hit, 1, 2 or 4 taps a pixel, the taps dropped, each tap-cache entry hit and missed, an
 alpha companion straddling two words, an entry dropped by a write, α₂₅₆ 0, 256 and
 between). The full
 sweep (`./run_all -rtl_sweep`, mode `all`) fails if a mandatory bin is never hit; a
@@ -237,23 +239,23 @@ Code coverage (Verilator line, branch and toggle) is collected by the `-cov` run
 Verilator's line metric counts procedural blocks only; branch (`?:`, `if`) and toggle
 carry the information. `bin/cov_report.py` reports them against `run/waivers_cov.md`:
 rules by file, source pattern and point name, each with its reason, which take the
-points they match out of the denominator (counted apart; one that matches nothing is
-reported STALE). Waived are Verilator counting artefacts (function bodies, generate
-loops, `initial` blocks and parameter-selected `?:` that are never counted) and
+points they match out of the denominator (counted separately; a rule that matches nothing
+is reported STALE). Waived are: Verilator counting artefacts (function bodies, generate
+loops, `initial` blocks and parameter-selected `?:` that are never counted);
 structural points (the FSM default arm, the `sinit_i` arm of `arv_ipdff_sinit`, the
 8080 pins the 8-bit PHY ignores, pixel-mask bits constant by construction, bits that
-the value range of their operands keeps constant, the no-connect `spi_miso_i`), one point outside the input contract (an HDMI audio frame lost with I2S slots
-shorter than the 28 pixel clocks the [programming model](programming_model.md#113-hdmi-audio) requires), the
-most significant bits of event counters that need 2^n events, and the maximum-configuration
+the value range of their operands keeps constant, the no-connect `spi_miso_i`); one point outside the input contract (an HDMI audio frame lost with I2S slots
+shorter than the 28 pixel clocks the [programming model](programming_model.md#113-hdmi-audio) requires); the
+most significant bits of event counters that need 2^n events; and the maximum-configuration
 bits (DPI source lines and positions beyond about 2 048, `DIM_W` 16 drawing and DBI
 windows: covered up to the deployed and HD geometries, the upper bits being the same
-logic as the exercised low bits); the
+logic as the exercised low bits). The
 `*_unused` lint sinks are excluded whether they toggled or not (`"exclude": true`). The
-bits tied to a constant in every configuration are generated:
+waivers of the bits tied to a constant in every configuration are generated:
 `../bin/cov_const.py cov/dats --write` (Yosys) rewrites that section, to be run after a
 coverage sweep on changed RTL. `../bin/cov_report.py cov/dats --lint` checks every entry
 (STALE, or BROAD when it also matches covered points). The target is 100 % line, branch
-and toggle after the waivers; holes that a test can reach and dead RTL are not waived. The jitter model of `arv_synchronizer` is outside the measurement by a
+and toggle after the waivers; holes that a test can reach and dead RTL are not waived. The jitter model of `arv_synchronizer` is excluded from the measurement by a
 `coverage_off` pragma.
 
 ---
@@ -265,7 +267,7 @@ and toggle after the waivers; holes that a test can reach and dead RTL are not w
   `lv_color_16_16_mix`, `lv_color_24_16_mix` and `LV_OPA_MIX2` (exhaustive per field and
   on LVGL's shortcuts, random pairs for the rest, and the no-destination-read rule of an
   RGB565A8 pixel): 0 differences; `check_bilinear`, the bilinear kernel against LVGL's
-  two (`rgb565a8_row_fast` and the alpha-weighted one), 2 million cases a kind: the bounds
+  two (`rgb565a8_row_fast` and the alpha-weighted one), 2 million cases per kind: the bounds
   of the [command set](gpu_commands.md#27-bilinear-sampling) (opaque 1 / 1 / 1 and
   2 / 4 / 2, image edges and random alphas 3 / 5 / 3, smooth images 2 / 3 / 2; LVGL's
   kernels within 5 of G of each other).
@@ -274,7 +276,7 @@ and toggle after the waivers; holes that a test can reach and dead RTL are not w
   stated present (`plat_all.h`), the essential persona's set (`plat_essential.h`: the
   GPU core alone, no cursor, the absent calls as inline stubs); `./test_driver <n>`
   runs test n alone): the driver against a model in RAM: the register port as a
-  `BLNS_TypeDef`, the VRAM as an array, the GPU as a FIFO (depth from `BLNS_CFG2`) and a command decoder that behave as
+  `BLNS_TypeDef`, the VRAM as an array, the GPU as a FIFO (depth from `BLNS_CFG2`) and a command decoder that behave like
   the RTL at the register port (`blns_gpu_dec.v`: the push side's operand and
   immediate-data tracking, `ABORT` / `CLEAR_ERR` discarding the operand a cut command
   still owes, `DISCARD` and its marker (pending while the FIFO is full, none with a
@@ -289,7 +291,7 @@ and toggle after the waivers; holes that a test can reach and dead RTL are not w
   registers reach the model through `BLNS_REG_WR` / `BLNS_REG_RD` (the hot-plug flags
   write 1 to clear; an EDID EEPROM sits on the DDC lines, bit by bit). The wait hook
   runs the decoder, so FIFO-full waits drain as on the hardware; after every test the
-  FIFO must not have overflowed nor the draw log be full. The tests check what is
+  FIFO must not have overflowed and the draw log must not be full. The tests check what is
   drawn, not the words: the state `blns_init` keeps, sizes 0 and too large, the
   sessions of the per-item calls across fills and copies (their own pitches, commit
   on `BLNS_OK`), the batches and inline fast paths, recovery between calls and asked
@@ -304,7 +306,7 @@ and toggle after the waivers; holes that a test can reach and dead RTL are not w
   non-blocking mode,
   presence checks on the shared driver window, fences in replayed lists, list
   overflow and spill, argument checks, the double-buffered palette, the VRAM
-  helpers, the HDMI picture policy and hot-plug machine, the DDC master (bus clear,
+  helpers, the HDMI picture policy and hot-plug machine, the DDC controller (bus clear,
   repeated START timing), the DPI setters that change nothing, and `blns_init`'s
   `BLNS_ERR_CONFIG` on a platform header that differs from the model.
 - **LVGL host test** (`make -C sw/test -j8 lvgl`; LVGL v9.6.0 fetched on first use from
@@ -371,7 +373,7 @@ also reports an assertion no mutation makes fail).
 |---|---|
 | `vram_arb` | arbiter: one grant, priority order, starvation bounds (GPU 7, window 1 non-urgent cycles), read return with requester, tag (the GPU's, the refresh's cursor reads) and data at every read latency, `rd_pend_o`, the read valid announced one cycle ahead |
 | `gpu_px_bound` | the pixel engine's stages F and W (`blns_gpu_px_fw` without blending, with the mask plane, remap and immediate source; stage A's tokens free), at read latencies 1, 2 and 3: an `ERR_CAUSE` 5 raised by F (a source or mask read, an immediate index past `VRAM_WORDS`) never leaves an older pixel unmerged; bounded, 20 steps |
-| `gpu_tapcache` | the bilinear tap cache (`blns_gpu_px_tc`) against a shadow VRAM word, at read latencies 1, 3 and 2 with the synchronous reset: a hit returns the word last written (a write overtaking a colour read in flight drops its data), no entry holds a word after a write to it, a command start or the freeze's hold, an alpha fill stores the right byte lanes; one read in flight and the request held until granted are `blns_gpu_px_fw`'s port contract, assumed here and checked in simulation |
+| `gpu_tapcache` | the bilinear tap cache (`blns_gpu_px_tc`) against a shadow VRAM word, at read latencies 1, 3 and 2 with the synchronous reset: a hit returns the word last written (a write overtaking a colour read in flight drops its data), no entry holds a word after a write to it, a command start or the freeze's hold, an alpha fill stores the right byte lanes; one read in flight and the request held until granted are `blns_gpu_px_fw`'s port contract, assumed here; `vram_arb_check.v` checks the first in simulation, not the second |
 | `fifo_gpu`, `fifo_dbi` | GPU command FIFO (its 1- or 2-bit tags: the `DISCARD` marker, the immediate data), DBI parameter FIFO: count, flags, no overflow, order |
 | `fifo_bk` | backend FIFO alone, and in `blns_backend`: never pushed full nor popped empty; the hardware cursor on the backend's VRAM slot (request held until granted, tagged returns kept out of the pixel path, no line-buffer load under a cursor token); the LUT request announced one cycle ahead is the next cycle's; the walker's start address of every frame (the shift-add Y offset) |
 | `cdc_dpi` | DPI crossings, both clocks free and every synchroniser bit with its own delay: quasi-static data stable when sampled, handshakes without loss or duplication |
@@ -382,7 +384,7 @@ also reports an assertion no mutation makes fail).
 
 ## 5. Lint
 
-Two lint flows run on the RTL:
+Two lint flows and a structural clock-domain-crossing check run on the RTL:
 
 - **Verilator**: `sim/rtl_sim/run/run_lint` lints the RTL defaults, and first runs two
   checks: `bin/check_core_manifest.py` (the FuseSoC manifest `belenos.core` lists exactly

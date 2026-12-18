@@ -112,7 +112,7 @@ localparam             PA_W         = VRAM_AW + 5;
 // command encoding, the parameters and the ports are frozen per major version:
 // an incompatible change is a new major, an addition a new minor, a
 // correction a new patch
-localparam      [31:0] BLNS_VERSION = 32'h0001_0000;
+localparam      [31:0] BLNS_VERSION = 32'h0100_0000;
 
 
 // Identification: only what varies between builds and software can act on;

@@ -1,8 +1,7 @@
-# VC Static Lint — belenos
+# VC Static Lint — Belenos
 
-Signoff-grade structural lint for the Belenos graphic controller. Separate from
-and additional to the Verilator lint in `sim/rtl_sim/run/run_lint`; neither
-replaces the other.
+Sign-off structural lint for the Belenos graphics controller. It runs in addition
+to the Verilator lint in `sim/rtl_sim/run/run_lint`; neither replaces the other.
 
 ## Usage
 
@@ -50,6 +49,6 @@ and is not meant to, under `-raw` or under `-top <submodule>`.
 - `rules.tcl` — per-tag enable/disable, derived from
   `arvern/lint/vc_static/rules.tcl`; it is house policy, not design-specific.
   The rule policy is the same as the arvern copy's (only the header differs),
-  `CODING_PARAMETER_NOT_USED`, the dead-parameter check, included (it reports
-  under `-lang` only).
+  including `CODING_PARAMETER_NOT_USED`, the dead-parameter check, which reports
+  under `-lang` only.
 - `waivers.tcl` — design waivers for this IP, commented in place.

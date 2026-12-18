@@ -9,8 +9,8 @@ combinational HREADYOUT.
 - Environment: an AHB-Lite manager with free transfers and sizes; HREADY is the port's
   HREADYOUT while it has the data phase, free otherwise (and free in every cycle in
   `free_hready`). The backend's LUT request is the one it announced one cycle ahead
-  (`bk_lreq_nxt` free, the request its registered copy: the backend's side of the
-  contract is `fifo_bk` `a_lreq_nxt`). The register and GPU windows are ready with the
+  (`bk_lreq_nxt` is free and the request is its registered copy; the backend's side of
+  the contract is `fifo_bk` `a_lreq_nxt`). The register and GPU windows are ready with the
   transfer, as in `belenos_core`; the BDI window too with a built-in driver, its ready
   free with an external one (`BDI_EXT_EN`). The VRAM window's posted-write flag is
   the registered copy of its free next state (`vw_pend_nxt_i`: the window's side of the

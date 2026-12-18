@@ -15,7 +15,7 @@
 #include "blns_priv.h"
 
 /* Supported BLNS_ID major version */
-#define BLNS_MAJOR_SUPPORTED  0u
+#define BLNS_MAJOR_SUPPORTED  1u
 
 /* Interrupt enable bits that exist */
 #define IRQ_ALL_Msk  (BLNS_IRQ_REFR_DONE_Msk | BLNS_IRQ_REFR_START_Msk | BLNS_IRQ_FRAME_CNT_DONE_Msk | \

@@ -1,6 +1,6 @@
 # vram_arb — the VRAM arbiter
 
-`blns_vram_arb` with the Belenos requester map (window, GPU, refresh, read ahead), at
+`blns_vram_arb` with the Belenos requester map (window, GPU, refresh, read-ahead), at
 `RD_LAT` 1/2/3 × `RD_REG_EN` 0/1, with `GPU_EN = 0`, with the refresh untagged (`BK_TAG = 0`:
 `CURSOR_EN = 0`; tagged otherwise, its cursor reads) and with the synchronous reset.
 
@@ -13,13 +13,13 @@
     request (`a_work`);
   - priority: urgent refresh first (`a_urgent`), then the window (`a_win`) unless the GPU has
     lost `AGE_MAX` = 7 cycles in a row to it (`a_gpu_aged`), then the GPU (`a_gpu_normal`),
-    then the refresh (`a_bk_normal`), the read ahead only in an idle cycle (`a_idle_only`);
+    then the refresh (`a_bk_normal`), the read-ahead only in an idle cycle (`a_idle_only`);
   - starvation, in cycles without an urgent refresh (a wall-clock bound does not hold:
     the urgent refresh may take every cycle, a CL-swap frame at a pixel per cycle):
     GPU at most `AGE_MAX` = 7 (`a_gpu_starve`, granted by the 8th), window at most 1
     (`a_win_starve`), losses never past `AGE_MAX` (`a_lost_bound`); the urgent refresh
-    never waits (`a_urgent`); the non-urgent refresh and the read ahead have no bound by
-    design (the refresh turns urgent, the read ahead only takes idle cycles);
+    never waits (`a_urgent`); the non-urgent refresh and the read-ahead have no bound by
+    design (the refresh turns urgent, the read-ahead only takes idle cycles);
   - macro port: the granted requester's address, data and byte write enables
     (`a_mux_*`, `a_cen`, `a_idle`);
   - read return: valid exactly `RD_LAT + RD_REG_EN` cycles after a read grant, to that

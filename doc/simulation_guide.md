@@ -33,18 +33,20 @@ The RTL depends on
 from the arvern-ips repository, checked out next to this one (`rtl/verilog/filelist.f`
 includes it by a relative path; with FuseSoC, `belenos.core` depends on it).
 
-Optional, also next to this one: the arvern-soc repository holds the board builds and the
-regressions of the applications; `run_lint` compares the deployed builds with it (skipped
-with a note when it is absent), and the driver's LVGL host test takes LVGL from its tree
-([driver host tests](verification_guide.md#3-driver-host-tests)).
+Optionally, the arvern-soc repository (the board builds and the application regressions)
+is checked out next to this one too: `run_lint` compares the deployed builds with it
+(skipped with a note when it is absent). The
+[driver host tests](verification_guide.md#3-driver-host-tests) do not need it: the LVGL
+host test fetches LVGL v9.6.0 itself.
 
-Tools: Python 3, Icarus Verilog (the default simulator) or Verilator (also the lint), a C11
-compiler for the driver's host tests; VC Static and Design Compiler for the sign-off lint
-and the synthesis ([lint](verification_guide.md#5-lint), [synthesis guide](synthesis_guide.md)).
+Tools: Python 3, Icarus Verilog (the default simulator) or Verilator (also used for
+lint), a C11 compiler and `curl` for the driver's host tests (the LVGL one fetches LVGL),
+Yosys and z3 for the formal proofs and the clock-domain-crossing check; VC Static and
+Design Compiler for the sign-off lint and the synthesis ([lint](verification_guide.md#5-lint), [synthesis guide](synthesis_guide.md)).
 
 The [LVGL benchmark bench](#9-lvgl-benchmark-bench) also needs the
-[aRVern](https://github.com/Arvern-Silicon/arvern) repository next to this one (its CPU
-core; a dependency of that bench only, not of the IP), Verilator, `riscv-none-elf-gcc`
+[aRVern](https://github.com/Arvern-Silicon/arvern) repository next to this one (for its
+CPU core; that bench alone depends on it), Verilator, `riscv-none-elf-gcc`
 (xPack 15.2) and `curl` (LVGL is fetched on first use).
 
 ---
@@ -85,7 +87,7 @@ for Verilator):
 BLNS_DEFINES="BLNS_DIF_TYPE=3" ./run <test>         # ... with single parameters overridden
 ./run <test> -cov                                   # Verilator coverage of that test
 ./run -list | -list_configs                         # tests with their requires / configurations
-./run_all -fast -j 8                                # T1: the default build and tang_hdmi (also: no option)
+./run_all -fast -j 8                                # T1: the default, tang_hdmi and ultra builds (also: no option)
 ./run_all -tier T0|T1|T2|T3 -j 8                    # one tier (tier table below)
 ./run_all -deployed -j 8                            # the deployed board builds only
 ./run_all -rtl_config <N|label> -j 8                # every test of one configuration
@@ -98,17 +100,28 @@ BLNS_DEFINES="BLNS_DIF_TYPE=3" ./run <test>         # ... with single parameters
 ```
 
 Every `./run` and `./run_all` builds and simulates in a work directory of its own
-(`WORK/<run>/`, removed at the end), so several can go in one run directory at once.
-Logs: `log_sweep/<configuration>/<test>.log` and `log_sweep/summary.log`, `log_sweep`
-being a link to the newest run's `log_runs/<date>-<time>_<pid>/`; the ten newest
-finished runs are kept (`LOG_KEEP`). `./run` moves its waveform and `slipstream.log`
+(`WORK/<run>/`, removed at the end), so several can run in one run directory at once.
+The logs are `log_sweep/<configuration>/<test>.log` and `log_sweep/summary.log`;
+`log_sweep` is a link to the newest run's `log_runs/<date>-<time>_<pid>/`, and the ten
+newest finished runs are kept (`LOG_KEEP`). `./run` moves its waveform and `slipstream.log`
 into the run directory at the end. A run passes only with a PASSED banner and no
-`ERROR:` line in its log. `-sim verilator` builds each pair with Verilator
+`ERROR:` line in its log. `-sim verilator` builds each configuration–test pair with Verilator
 (`--x-initial unique`, `+verilator+rand+reset+2` seeded from the run's seed), so a
-missing reset shows; it is not the default.
+missing reset shows.
 
-A test reports PASSED, FAILED or SKIPPED. `./run` runs a test even where its `requires`
-fails (with a note); the test then usually skips itself.
+A memory guard kills an Icarus Verilog or Verilator simulation whose resident memory
+passes `ARV_SIM_MEM_MB` megabytes (4096 by default), and the run ends with
+`ERROR: simulation killed by the memory guard`: a zero-delay loop in the design would
+otherwise grow the event queue until the machine runs out of memory. Raise the limit for
+a run that needs more, e.g. `ARV_SIM_MEM_MB=8192 ./run <test>`.
+
+A test reports PASSED, FAILED or SKIPPED. `./run` runs a test even when the
+configuration does not meet its `requires` (with a note); the test then usually skips
+itself.
+
+`./run_lint` lints the default parameters with Verilator, `./run_lint -sweep` every shared
+configuration (single dash: `--sweep` lints the default parameters only), and
+`./run_lint -cdc` checks the clock-domain crossings ([lint](verification_guide.md#5-lint)).
 
 ---
 
@@ -127,24 +140,23 @@ The sweep has 173 configurations (6 899 test runs): the 73 shared configurations
   parameters of the boards: `tang_hdmi` (Tang Console 138K, HDMI with audio),
   `tang_panel` (its RGB panel) and `de0` (DE0-Nano-SoC, 8080 panel);
   `bin/check_deployed.py`, run by `run_lint`, compares them with the arvern-soc sources.
-  The DPI and HDMI crosses after them (`dif5_ultra_rdreg`, `dif4_perf`, `dif4_lut0`,
-  `dif4_frame1`, `dif5_frame4`, `dif4_vram_small`, `dif5_vram_max`) run the display
-  driver with the richer GPUs, without the LUT, with one and four frame pointers and at
-  both VRAM extremes, each with its own test list. The per-pixel alpha and bilinear builds after
-  them: `classic_bil` (classic with `GPU_BILINEAR_EN`, which performance and ultra
-  have: bilinear without blending), `blend_nomplane` (the alpha plane's word holder
-  built for blending alone) and `bil_noxy` (bilinear asked for without x/y: absent);
-  `ultra_rdlat3` puts the tap cache behind a three-cycle VRAM macro;
+  The DPI and HDMI combinations that follow run the display driver with the richer GPUs,
+  without the LUT, with one and four frame pointers and at both VRAM extremes, each with
+  its own test list. Then come the per-pixel alpha and bilinear builds: bilinear without
+  blending (`classic_bil`), blending without the mask plane, bilinear asked for without
+  x/y (absent) and bilinear behind a three-cycle VRAM macro. `./run_all -list_configs`
+  names them all;
 - the simulation-only configurations, `sim_*` in `sim/rtl_sim/bin/sim_configs.py`, each
   with its own test list. They cover the clock gate, both reset styles, every display
   driver, HD line widths (`DIM_W` and `DPI_LB_AW` 11), a 64 K-word VRAM, `DIM_W` 6 and
-  the registered VRAM read data, also with the BDI exported (and without the LUT at the
-  longest read latency, the pixel FIFO filled to its depth), and the pixel-clock crossing
-  at four clock ratios with synchroniser jitter (below). The clock gate is crossed with
-  the read latencies 2 and 3 and the data register, the ultra GPU (run-ahead, blending,
-  triangles), the SPI and dual-PHY drivers and the Tang HDMI build (`sim_icg_*`), and
-  the macros sit on the free-running clock in `sim_icg_freeclk*` (also at latency 3 with
-  the data register and poisoned read data, and in the Tang panel build).
+  the registered VRAM read data, also with the BDI exported, without the LUT at the
+  longest read latency (the pixel FIFO filled to its depth), and the pixel-clock crossing
+  at four clock ratios with synchroniser jitter ([clock crossings](#5-clock-crossings)).
+  The clock gate is combined with the read latencies 2 and 3 and the data register, the
+  ultra GPU (run-ahead, blending, triangles), the SPI and dual-PHY drivers and the Tang
+  HDMI build (`sim_icg_*`). In `sim_icg_freeclk*` the macros sit on the free-running
+  clock (also at latency 3 with the data register and poisoned read data, described
+  below, and in the Tang panel build).
 
 The sweep is run in tiers (`./run_all -list_configs` lists the configurations with
 their test counts):
@@ -154,18 +166,18 @@ their test counts):
 | Tier | `./run_all` | Configurations | Runs | Content |
 |---|---|---:|---:|---|
 | T0 | `-tier T0` | 173 | 397 | the `smoke_*` tests in every configuration |
-| T1 | `-fast` (the default) | 3 | 196 | every test of the default build and of the shipped Tang HDMI build, the blending, per-pixel alpha, triangle, random-stream and discard tests and the bilinear tests in the ultra build |
-| T2 | `-tier T2` | 21 | 766 | the personas and the deployed builds, the Tang HDMI build with the clock gate and under jitter, bilinear without blending (`classic_bil`), the F bound error's prefix behind run-ahead, a two-cycle macro, the DPI refresh and a small VRAM (`sim_bnd_*`), the random command stream with four seeds in six builds |
+| T1 | `-fast` (the default) | 3 | 196 | every test of the default build and of the deployed Tang HDMI build; in the ultra build, the blending, per-pixel alpha, triangle, random-stream, discard and bilinear tests |
+| T2 | `-tier T2` | 21 | 766 | the personas and the deployed builds, the Tang HDMI build with the clock gate and under jitter, bilinear without blending (`classic_bil`), the GPU's out-of-range stop with run-ahead, a two-cycle macro, the DPI refresh and a small VRAM (`sim_bnd_*`), the random command stream with four seeds in six builds |
 | T3 | `-tier T3`, `-rtl_sweep` | 173 | 6 899 | every configuration, and the functional-coverage gate |
 | — | `-deployed` | 3 | 263 | the deployed builds alone |
 
 <!-- doc_counts:end tiers -->
 
-`BLNS_DEFINES="BLNS_VRAM_POISON=1"` (the configurations `sim_poison`, `sim_rdlat2_poison`,
-`sim_rdlat3_poison` at read latencies 1, 2 and 3, and `sim_dif0_poison` with the BDI
-exported) makes the bench VRAM return random data in every cycle but a read's data cycle,
-as the macro contract allows (the data is valid in that cycle only, no hold), to show a
-requester sampling the data late.
+`BLNS_DEFINES="BLNS_VRAM_POISON=1"` makes the bench VRAM return random data in every
+cycle except a read's data cycle, as the macro contract allows (the data is valid in that
+cycle only), to expose a requester that samples the data late. The configurations
+`sim_poison`, `sim_rdlat2_poison` and `sim_rdlat3_poison` (read latencies 1, 2 and 3) and
+`sim_dif0_poison` (the BDI exported) set it.
 
 ---
 
@@ -176,14 +188,11 @@ With `DPI_PCLK_SEP = 1` the DPI/HDMI driver's crossings
 but checked functionally by simulation only. Two bench-only parameters stress them:
 
 - `PCLK_HALF`: the bench pixel clock's half period in 100 ps units (default 73 = 7.3 ns,
-  pclk/hclk 0.68 with HCLK at 10 ns). Tests that change the pixel clock for a check
-  (`dpi_underflow`, the slow phase of `dpi_audio_edge`) return to it; `dpi_wide` and
-  `regs_lut_dpi` set their own. A slower clock scales the simulation timeout and the
-  polls that span a frame; the I2S bit clock of `dpi_audio` and `dpi_audio_edge` follows
-  the pixel clock (frames per line as by default); a faster clock raises `dpi_scale`'s
-  `CLK_DIV` (`dpi_div`) so the pixel rate stays within the stream (underflow is
-  `dpi_underflow`'s subject). All of these are unchanged at the default.
-- `SYNC_JITTER = 1`: defines `ARV_SYNC_JITTER` (added by `bin/test_config.py`), the
+  pclk/hclk 0.68 with HCLK at 10 ns). The DPI tests scale their timeout, their
+  frame-long polls, the I2S bit clock and `CLK_DIV` with it; `dpi_wide` and
+  `regs_lut_dpi` set their own value, and `dpi_underflow` and `dpi_audio_edge` change it
+  for a check and return to it.
+- `SYNC_JITTER = 1`: defines `ARV_SYNC_JITTER`, the
   simulation-only metastability model of `arv_synchronizer` (arvern-ips): a bit whose
   input changed is captured one destination edge late at random, never twice in a row, so
   a change crosses in two or three edges and the bits of a bundle may arrive on different
@@ -194,10 +203,10 @@ but checked functionally by simulation only. Two bench-only parameters stress th
 with audio, also `dpi_audio` and `dpi_audio_edge`) and the deployed Tang builds
 `sim_tang_hdmi_r*` (also `dpi_ddc`) and `sim_tang_panel_r*` (the bilinear scaler, three
 banks), both with the synchronous reset, run with jitter at pclk/hclk 0.3, 1,
-2.2 and 4.5 (`PCLK_HALF` 167, 49, 23, 11: 0.30, 1.02, 2.17, 4.55; 49 rather than 50 so the
+2.2 and 4.5 (`PCLK_HALF` 167, 49, 23, 11; 49 rather than 50 so that the
 two clocks' edges drift instead of coinciding). The DBI
 synchronisers (TE, scan line) run with jitter in `sim_dif3_jit` and, with the synchronous
-reset, `sim_dif3_srst_jit`. By hand:
+reset, `sim_dif3_srst_jit`. To run one case by hand:
 `BLNS_DEFINES="BLNS_PCLK_HALF=23 BLNS_SYNC_JITTER=1" ./run dpi_frame -rtl_config sim_dif4_pclk`.
 
 ---
@@ -205,14 +214,12 @@ reset, `sim_dif3_srst_jit`. By hand:
 ## 6. Coverage runs
 
 `./run_all -cov` and `./run <test> -cov` collect Verilator line, branch and toggle
-coverage under `run/cov/` (`bin/runcov`, an HTML report `coverage.html`; `-j N` sets the
-parallel builds, the CPU count by default; `COV_DIR=<dir>` writes elsewhere, and a lock
-refuses a second run into one directory); `./cov_view`
-lists those databases and opens one (`./cov_view -l` lists only). Each pair keeps its
-`COVERAGE HIT:` lines in `cov/bins/` and, when it does not pass (a FAILED banner, a
-timeout or an `ERROR:` line), its log in `cov/fail_logs/`. The compiler cache
-(`bin/objcache_nopch`) caches every object but the precompiled header, which names the
-build directory that made it.
+coverage under `run/cov/`, with an HTML report `coverage.html`. `-j N` sets the number of
+parallel builds (the CPU count by default); `COV_DIR=<dir>` writes elsewhere, and a lock
+refuses a second run into one directory. `./cov_view` lists the databases and opens one
+(`./cov_view -l` lists only). Each configuration–test pair keeps its `COVERAGE HIT:`
+lines in `cov/bins/` and, when it does not pass (a FAILED banner, a timeout or an
+`ERROR:` line), its log in `cov/fail_logs/`.
 
 ---
 
@@ -235,7 +242,7 @@ LVGL host test; what they check, the target builds and the board-level runs are 
 ## 9. LVGL benchmark bench
 
 `bench/lvgl_bench/` runs LVGL v9.6's `lv_demo_benchmark`, unmodified, on an aRVern core
-in aRVern's Performance persona and Belenos, in Verilator, once per Belenos persona; the results
+(its `performance` persona) with Belenos, under Verilator, once per Belenos persona; the results
 and the conditions are in [performance.md](performance.md#2-lvgl-benchmark).
 
 ```
@@ -258,22 +265,31 @@ python3 bin/lvgl_bench.py coremark                       # a CoreMark check of t
 python3 bin/lvgl_bench.py tables --update                # the tables of doc/performance.md
 ```
 
-`run` builds each persona's firmware (its platform header generated from
+`run` builds each persona's firmware (its platform header is generated from
 `rtl_configs.PERSONAS`), then its Verilator model (`BLNS_<P>` defines, the DPI driver,
-`VRAM_WORDS` = W × H), and simulates in `run/<W>x<H>_<persona>/` (`sim.log`, `frame_<n>.ppm`
-with `--dump n`: each scene's n-th frame from the VRAM, `panel_0.ppm`: the panel's last
-frame). A run passes with the PASSED banner, no `ERROR` line and no GPU recovery; its
-log is then reduced to `results/<W>x<H>/<persona>.csv`. Options: `--flush cpu` (the CPU
-flush instead of DIRECT), `--tick real` (LVGL's clock in real time at 111 MHz instead of
-the lockstep clock, and LVGL's own summary at the end), `--limit-ms` (a simulated-time
-limit), `--tag` (a run name suffix), `--approx A` (the draw unit's `cfg.approx`: 6 by
-default, GRAD \| TRANSFORM, the gradients and the rotated or scaled images of the personas
-that can draw them; the blending is exact in every mode; 0: only the draws the GPU makes as
-LVGL does; the `LB CFG` line of the log states the mode), `--profile` (the model counts the CPU's cycles per code word,
-dumped per scene at the bench's `PROF` register: `results/<W>x<H>/<persona>_profile.csv`,
-cycles per function and scene). `frames` compares the frames each GPU persona dumped
-(`--dump`) with `light`'s: the pixels that differ and the largest difference per RGB565
-field, per scene (`results/<W>x<H>/frames.csv`). A run takes 30 to 35 minutes at 480 × 272 and 55 to 75
+`VRAM_WORDS` = W × H), and simulates in `run/<W>x<H>_<persona>/`. That directory holds
+`sim.log`, `panel_0.ppm` (the panel's last frame) and, with `--dump n`, `frame_<n>.ppm`
+(each scene's n-th frame, read from the VRAM). A run passes with the PASSED banner, no
+`ERROR` line and no GPU recovery; its log is then reduced to
+`results/<W>x<H>/<persona>.csv`.
+
+Options:
+
+- `--flush cpu`: the CPU flush instead of DIRECT;
+- `--tick real`: LVGL's clock in real time at 111 MHz instead of the lockstep clock, with
+  LVGL's own summary at the end;
+- `--limit-ms`: a simulated-time limit;
+- `--tag`: a suffix for the run name;
+- `--approx A`: the draw unit's `cfg.approx`. The default, 6 (GRAD \| TRANSFORM), enables
+  the gradients and the rotated or scaled images on the personas that can draw them; 0
+  keeps only the draws the GPU makes as LVGL does. Blending is exact in every mode, and
+  the `LB CFG` line of the log states the mode;
+- `--profile`: the model counts the CPU's cycles per code word and dumps them per scene
+  (`results/<W>x<H>/<persona>_profile.csv`, cycles per function and scene).
+
+`frames` compares the frames each GPU persona dumped (`--dump`) with `light`'s and
+reports, per scene, the pixels that differ and the largest difference per RGB565 field
+(`results/<W>x<H>/frames.csv`). A run takes 30 to 35 minutes at 480 × 272 and 55 to 75
 minutes at 800 × 480 (1.0 to 1.6 M cycles per second, three at once).
 
 ---

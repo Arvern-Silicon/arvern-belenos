@@ -94,9 +94,9 @@ A single-port synchronous RAM, 32 bits wide, `VRAM_WORDS` deep, with:
 | `vram_dout_i` | read data, valid in the cycle `VRAM_RD_LAT` cycles after the read (the next cycle by default); Belenos samples it in that cycle only, so no hold is needed (a banked macro whose output changes after a write to another bank is fine) |
 
 Belenos never addresses a word at or beyond `VRAM_WORDS` from the window (ERROR) or for
-its read-ahead; the refresh wraps its addresses modulo 2^VRAM_AW, so with a
-non-power-of-two depth software keeps the displayed frames inside the populated range; the GPU checks its accesses
-against `VRAM_WORDS` and stops with an error instead. The read data path from
+its read-ahead. The refresh wraps its addresses modulo 2^VRAM_AW, so with a
+non-power-of-two depth software keeps the displayed frames inside the populated range.
+The GPU checks its accesses against `VRAM_WORDS` and stops with an error instead. The read data path from
 `vram_dout_i` reaches the AHB read data and the backend through a few gates of logic,
 and the GPU's pixel pipeline through more: budget the macro's clock-to-output
 accordingly, or register it, in the macro (its output register, `VRAM_RD_LAT` = 2) or
@@ -105,18 +105,26 @@ takes `VRAM_RD_LAT` + `VRAM_RD_REG_EN` cycles, the read latency, and every reque
 follows it: the arbiter tracks each read it grants in one shift register of that depth
 (requester, and for the GPU whether a command list read it) and raises that
 requester's read valid as the data arrives; the refresh pushes a fetched pixel with
-its word's read valid. A window read that misses waits `VRAM_RD_LAT` + 1 states (its
-data registered, by the arbiter or by the window). At a latency of 2 the refresh and the GPU's read ahead hide most of it: the
+its word's read valid. A window read that misses takes `VRAM_RD_LAT` + 1 wait states (its
+data registered, by the arbiter or by the window). At a latency of 2 the refresh and the GPU's read-ahead hide most of it: the
 GPU reads a copy's source two words ahead along the run (the next line's first word at
 a line end), so its best-case speeds stay those of the [performance table](gpu_commands.md#24-performance),
 except textured spans (1.5 instead of 1 cycle per pixel). Beyond 2, the GPU, which has
 one read in flight, reads at most a word every latency cycles: a 16 bpp copy takes 1.5
 cycles per pixel at a latency of 3, 2 at 4 (an 8 bpp copy 0.75 and 1).
 
+**Arbiter requesters.** Each requester is one slot of the arbiter's packed request
+vectors (request, urgent, write, byte enables, address, write data, read tag in; grant
+and read valid out). The read valid comes from the shift register above, with the read
+tag of the requester that has one (the GPU: whether a command list read it). The [arbitration order](integration_guide.md#12-block-structure) comes
+from the requester's class: urgent-capable (the backend), host (the window), normal (the
+GPU, then the backend) and idle-only (the read-ahead), the lower slot first within a
+class.
+
 **Another memory behind the macro port.** Belenos expects exactly the macro above. The
 macro port has **no stall input**: the memory must accept an access in every cycle. An
 adapter to another memory (a slower RAM, a DRAM controller, a shared system memory) that
-cannot needs a change to `blns_vram_arb`: a ready input ANDed into the grants. That change,
+cannot do so needs a change to `blns_vram_arb`: a ready input ANDed into the grants. That change,
 and the adapter, must keep three properties the design relies on:
 
 - *No same-cycle stall.* The arbiter's grants reach the GPU's next fetch decisions and
@@ -136,7 +144,7 @@ and the adapter, must keep three properties the design relies on:
   cycles after the access (set it to the memory's latency, up to 3). The requesters
   follow the arbiter's read valid, not a cycle count, but the arbiter's shift register
   and the refresh's token line (as deep as the latency) assume it is fixed: a memory
-  whose latency varies needs both made FIFOs, popped by the memory's own read valid.
+  whose latency varies needs both turned into FIFOs, popped by the memory's own read valid.
 
 ---
 

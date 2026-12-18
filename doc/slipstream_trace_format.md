@@ -16,7 +16,7 @@ CPU + GPU profile from the two traces and the firmware ELF.
 
 ---
 
-## Contents
+## Table of Contents
 
 1. [File at a glance](#1-file-at-a-glance)
 2. [Row format](#2-row-format)
@@ -90,8 +90,8 @@ list, and `q=-`.
 | `SET_ALPHA` | `en` `a` |
 | `SET_V0`…`SET_V2` | `x` `y` (`/16`: signed 12.4) |
 | `SET_GRAD_RGB` | `dr` `dg` `db` (`/64`: signed, in 1/64 of an RGB565 field unit) |
-| `SET_AUX` | `REMAP_TABLE` `addr` (word address), or `MASK_PLANE` `inv` `pitch` `addr` (1-bpp pixel address); `addr` in 8 hex digits |
-| `SET_EXT sub=<n>`, `SET_AUX sel=<n>`, `INVALID` | none: an undefined sub-command, selector or opcode. A refused word is not decoded: it has no `CMD` row, its `ERR` row shows it (these names are a fallback) |
+| `SET_AUX` | `REMAP_TABLE` `addr` (word address), or `MASK_PLANE` `inv` `pitch` `addr` (1-bpp pixel address); `addr` in 8 hex digits; the other selectors (2 `LINE_PEN`, 3 `LINE_PATTERN`, 4 `ALPHA_PLANE`, 5 `TEX_FILTER`) are printed `SET_AUX sel=<n>` with no field |
+| `SET_EXT sub=<n>`, `INVALID` | none: an undefined sub-command or opcode. A refused word is not decoded: it has no `CMD` row, its `ERR` row shows it (these names are a fallback). `SET_AUX sel=<n>` is also the row of the valid selectors 2 to 5 (above) |
 | `SET_EXT2` | `WAIT_REFR_DONE` (code `0x01`) or `RESET_STATE` (code `0x02`), then `code` `imm` (hex) |
 | `CALL` | `n` `addr` (word address) |
 | `EXEC_FILL` | `#<id>` `rop` `dsw` [`TRI`] [`remap`] |
@@ -109,10 +109,11 @@ reserved: [palette remap](gpu_commands.md#17-palette-remap)).
 `dsw` and `ssw` are the destination and source swaps as three bits {X, Y, CL}. `rop` is
 the raster operation by name: `S ~S ~D S&D S|D S^D ~(S&D) ~(S|D) ~(S^D) ~S&D S&~D ~S|D
 S|~D` for 0–12, then `ZERO`, `ONES`, `FILL` for 13–15
-([raster operations](gpu_commands.md#4-raster-operations)). Two `CMD` rows have no
-command fields: the operand of a flushed command, which the decoder discards
-(`(operand of a flushed command: discarded)`), and a command whose operand never came
-(`(cut: no operand)`).
+([raster operations](gpu_commands.md#4-raster-operations)). One `CMD` row has no
+command name or fields: the operand of a flushed command, which the decoder discards
+(`(operand of a flushed command: discarded)`). A command whose operand never came is
+printed with its name and its fields decoded from a zero operand, followed by
+`(cut: no operand)`.
 
 **Errors.** The cause numbers and names follow `GPU_STAT.ERR_CAUSE`: 1 `invalid`, 2
 `absent`, 3 `format`, 4 `list_cut`, 5 `rect_past_vram`, 6 `call_past_vram`; `word` is the
@@ -131,9 +132,10 @@ primitive overlaps the drawing of the previous one, so their rows interleave.
 |---|---|
 | `done` | the last pixel is written (`GPU_DONE`) |
 | `empty` | nothing to draw: clipped away, or a triangle with no pixel |
-| `abort` | abandoned by `ABORT` or `GPU_EN = 0` (closed once the engine has written its buffer) |
+| `abort` | abandoned by `ABORT` or `GPU_EN = 0`, or an immediate-source primitive abandoned by a `DISCARD` marker (closed once the engine has written its buffer) |
 | `bound` | stopped by an access past the VRAM (`ERR_CAUSE` 5) |
 | `drop` | dropped in the set-up by a flush |
+| `lost` | the tracer lost the primitive: its stage was taken by the next one before it ended (a trace anomaly; `slipstream_summary.py` reports it as a failed check) |
 
 `<kind>` is `FILL`, `TRI`, `LINE`, `COPY`, `COPYT`, `SPAN`, `EXPAND`, `TEXSPAN`, `TEXRECT` or
 `TEXTRI`. The counters of a primitive that reached the pixel engine:
@@ -171,8 +173,9 @@ A command list (from the FIFO word `w=0`) whose first command is a copy (abridge
 ```
 
 The `CALL` waited 5 cycles in the FIFO for its operand. Its list starts at word 8 and
-inherits `w=0`. The copy of 7 × 2 pixels with the destination X swap and the source CL
-swap takes 3 cycles of set-up and 35 of drawing, 16 reads and 14 writes, never refused.
+inherits `w=0`. The copy of 7 × 2 pixels with the destination CL swap and the source X
+swap takes 3 cycles of set-up and 35 of drawing, and makes 16 reads and 14 writes, none
+of them refused.
 
 ---
 
@@ -225,7 +228,7 @@ The first table is the CPU time per function:
 | `reg rd` | Belenos register reads: status polling (`GPU_STAT`, `STATUS`) |
 | `vram` | VRAM window accesses: pixels the CPU draws or reads itself |
 
-The second, the GPU work per issuing function, callees included:
+The second table is the GPU work per issuing function, callees included:
 
 | Column | Meaning |
 |---|---|
@@ -235,7 +238,7 @@ The second, the GPU work per issuing function, callees included:
 | `px`, `cyc/px` | their pixels, drawing cycles per pixel |
 | `wait` | cycles their VRAM requests were refused |
 
-then the primitives per kind, and with `--frames` one line per display frame: its length,
+Then come the primitives per kind and, with `--frames`, one line per display frame: its length,
 the share of it the GPU is busy and the share it waits for a frame end, the primitives and
 pixels started in it and the functions that took the most CPU time. A `WAIT_REFR_DONE`
 keeps `GPU_STAT.BUSY` set while the GPU does nothing: the profiler counts those cycles

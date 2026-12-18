@@ -110,7 +110,7 @@ DRIVERS = [
     ("DPI, nearest-neighbour scaler (`DPI_SCALER` 1, the default)", "dif4", "dif0"),
     ("DPI, nearest and bilinear scaler (`DPI_SCALER` 2)", "dif4_bilinear", "dif0"),
     ("+ panel timing on its own pixel clock (`DPI_PCLK_SEP` 1)", "dif4_pclk", "dif4_bilinear"),
-    ("HDMI without DDC nor data islands (`DIF_TYPE` 5, `DPI_DDC_EN` 0, `DPI_ISLAND_EN` 0)", "dif5_noddc", "dif0"),
+    ("HDMI without DDC or data islands (`DIF_TYPE` 5, `DPI_DDC_EN` 0, `DPI_ISLAND_EN` 0)", "dif5_noddc", "dif0"),
     ("HDMI with DDC and data islands (the defaults)", "dif5", "dif0"),
     ("+ panel timing on its own pixel clock (`DPI_PCLK_SEP` 1)", "hdmi_pclk", "dif5"),
     ("+ audio (`DPI_AUDIO_EN` 1)", "dif5_audio", "hdmi_pclk"),
@@ -164,7 +164,7 @@ def main():
     print("| **Total (kGates)** | " + " | ".join(f"**{k(data[l]['total'])}**" for l in labels) + " |")
     print("| Combinational | " + " | ".join(k(data[l]['comb']) for l in labels) + " |")
     print("| Sequential | " + " | ".join(k(data[l]['seq']) for l in labels) + " |")
-    print("| Flop count | " + " | ".join(f"{data[l]['flops']:,}" for l in labels) + " |")
+    print("| Flop count | " + " | ".join(f"{data[l]['flops']:,}".replace(",", " ") for l in labels) + " |")
 
 
 if __name__ == '__main__':

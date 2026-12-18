@@ -4,7 +4,7 @@
 
 # Belenos C driver guide
 
-*Bare-metal C driver for the Belenos graphic controller: register definitions, a small
+*Bare-metal C driver for the Belenos graphics controller: register definitions, a small
 API for the controller, the GPU and the built-in display drivers, and panel drivers.*
 
 *For the driver's users: the build, porting, conventions, the API, display bring-up and
@@ -56,13 +56,14 @@ LDFLAGS  += -Wl,--gc-sections
 
 The library is C11 (the header also compiles as C++11), needs no `malloc`, no libc
 beyond `<stdint.h>`, `<stdbool.h>` and `<stddef.h>` (the compiler may call `memset`
-and `memcpy`), no 64-bit arithmetic, and builds for RV32E. With `--gc-sections` an
-application only pays for the functions it calls. Two calls reach into the DPI files:
-`blns_gpu_present_copy` calls `blns_dpi_copy_now` (`blns_dpi.c`) and `blns_dpi_picture`
-the EDID read (`blns_ddc.c`); a DBI build that presents by copy links `blns_dpi.c` too,
-or states `BLNS_HW_DPI 0` in a [platform header](#21-platform-header-optional). Initialise every structure of the API with designated
-initialisers (or zero it): they grow at the end, and a zero field keeps the earlier
-behaviour.
+and `memcpy`), and builds for RV32E. Only `blns_gpu_texrect_fx_xy` and
+`blns_gpu_tri_uv_gradients` use 64-bit arithmetic (libgcc's 64-bit multiply and divide
+on RV32). With `--gc-sections` an application only pays for the functions it calls. Two
+calls need a second file: `blns_gpu_present_copy` calls `blns_dpi_copy_now`
+(`blns_dpi.c`), and `blns_dpi_picture` calls the EDID read (`blns_ddc.c`). A DBI build
+that presents by copy therefore links `blns_dpi.c` too, or states `BLNS_HW_DPI 0` in a
+[platform header](#21-platform-header-optional). Initialise every structure of the API
+with designated initialisers, or zero it ([interface policy](#41-interface-policy)).
 
 ---
 
@@ -74,7 +75,7 @@ What an integrator provides:
   (`blns_config_t`). The window must be uncached, and strongly ordered with the
   register port: a list written through the window must be complete before the
   `CALL` that the register port takes afterwards (and an upload before the GPU copy
-  of it). On one AHB-Lite path (aRVern) the order holds by itself; behind a posted
+  of it). On a single AHB-Lite path, as in an aRVern SoC, the order holds by itself; behind a posted
   bridge or a write buffer, define `BLNS_WMB()` (e.g. `fence w,w` on RISC-V) before
   including `belenos.h`: the driver calls it before each `CALL` and after
   `blns_vram_write_rect`.
@@ -87,11 +88,11 @@ What an integrator provides:
   the handler).
 - **A little-endian CPU** for the 16-bit pixel views (`blns_vram16`) and the immediate
   data packing; the VRAM itself is little-endian.
-- **32-bit registers**: pixel addresses are `uint32_t` (at most `VRAM_AW + 5` bits),
+- **32-bit addresses**: pixel addresses are `uint32_t` (at most `VRAM_AW + 5` bits),
   bases `uintptr_t`; the driver never truncates a pointer.
 
 The presets `BLNS_DPI_480X272` / `BLNS_DPI_800X480` and the hot-plug timing defaults
-are examples from the boards they were tuned on; `CLK_DIV` depends on the build's
+are examples for particular boards; `CLK_DIV` depends on the build's
 pixel-domain clock.
 
 ### 2.1 Platform header (optional)
@@ -121,12 +122,12 @@ Each feature (`GPU`, `GPU_XY`, `GPU_GRAD`, `GPU_BLEND`, `GPU_TRI`, `GPU_REMAP`,
 | `BLNS_HW_<F>` | Effect |
 |---|---|
 | `1` | present: the caps test folds away |
-| `0` | absent: the feature's calls are inline returns of `BLNS_ERR_ABSENT` (or `BLNS_OK` for an `enable = false`), their implementation and its helpers are not compiled, and the shared code's branches for it fold away; a feature whose parent is `0` is `0` too |
+| `0` | absent: the feature's calls are inline returns of `BLNS_ERR_ABSENT` (or `BLNS_OK` for an `enable = false`), their implementation and its helpers are not compiled, and the shared code's branches for it fold away; with `BLNS_HW_GPU` `0` the GPU calls keep their symbols, each a few-byte return; a feature whose parent is `0` is `0` too |
 | not defined | run-time detection through `caps`, exactly as without a header |
 
 Any other value, or a contradiction (`BLNS_HW_DBI` and `BLNS_HW_DPI` both `1`, a child
-set to `1` under a parent set to `0`) is a compile error. `BLNS_HAS(dev, F)` is the
-one place the three states are resolved; the driver tests every feature through it,
+set to `1` under a parent set to `0`) is a compile error. `BLNS_HAS(dev, F)` resolves
+the three states; the driver tests every feature through it,
 and an application may too (`if (BLNS_HAS(&blns, GPU_XY)) ...`).
 
 `blns_init` compares every feature the header states with the hardware and returns
@@ -134,25 +135,23 @@ and an application may too (`if (BLNS_HAS(&blns, GPU_XY)) ...`).
 the hardware has): a firmware and a bitstream that disagree stop at start-up instead
 of drawing wrongly. The macros never change a structure's layout, so a file built
 without the header still works (it only detects at run time). A firmware that runs on
-several bitstreams states only what they share (the Tang Console's one firmware runs
-on the RGB panel and the HDMI bitstreams: the HDMI options stay at run time).
-`BLNS_HW_GPU 0` keeps the GPU calls' symbols, each reduced to a few-byte return of
-`BLNS_ERR_ABSENT`.
+several bitstreams states only what they share (the Tang Console firmware runs
+on both the RGB-panel and the HDMI bitstreams, so it leaves the HDMI options to run-time
+detection).
 
-The header is named, never found by its name on the include path, so a build is
-configured only where its Makefile says so, and the same set reaches every file. The
-arvern-belenos `check_deployed.py` compares the arvern-soc board headers
-(`bsp/tang_blns.h`, `bsp/de0_blns.h`) with the board tops' Belenos parameters.
+The driver includes the header only through `BLNS_PLATFORM_HEADER`, never by searching
+the include path for a fixed file name: a build is configured only where its Makefile
+says so, and every file sees the same set.
 
 ### 2.2 Code size
 
-The six driver objects of `src/` (an application links only what it calls), compiled
-without a platform header and with the header of each
-[persona](integration_guide.md#21-personas) (`include/persona/blns_<persona>.h`: the GPU,
-LUT and cursor features the persona builds; the display driver and the HDMI options
-left to run-time detection, as they follow `DIF_TYPE`, the SoC's choice, so `blns_dpi.c`,
-`blns_dbi.c`, `blns_ddc.c` and `blns_hotplug.c` do not change with the persona). A
-board's header includes its persona's and states its display:
+The table below gives the size of the six driver objects of `src/`, compiled without a
+platform header and with the header of each [persona](integration_guide.md#21-personas)
+(`include/persona/blns_<persona>.h`). A persona header states the GPU, LUT and cursor
+features. The display driver and the HDMI options follow `DIF_TYPE`, the SoC's choice,
+and stay detected at run time, so `blns_dpi.c`, `blns_dbi.c`, `blns_ddc.c` and
+`blns_hotplug.c` do not change with the persona. An application links only what it
+calls. A board's header includes its persona's and states its display:
 
 ```c
 /* myboard_blns.h */
@@ -178,8 +177,8 @@ Bytes of each driver object (text; none has data or bss), with `riscv-none-elf-g
 <!-- driver_size:end table -->
 
 `doc/tools/driver_size.py --update` regenerates the persona headers (from the personas of
-`sim/rtl_sim/bin/rtl_configs.py`) and this table (`--check`: whether they are current; it
-needs the cross compiler).
+`sim/rtl_sim/bin/rtl_configs.py`) and this table; `--check` reports whether they are current.
+It needs the cross compiler.
 
 The set-up and recovery calls are compiled for size whatever the build's optimisation
 level (`cold`).
@@ -189,8 +188,8 @@ level (`cold`).
 ## 3. Using it
 
 Every program starts the same way: `blns_init`, the depth and size of the frame, the
-frame pointer, then the display's own bring-up, which depends on the build's display
-driver (`blns_t.caps.dif_type`): one of the three recipes of [Bring-up](#8-bring-up).
+frame pointer, then the display's bring-up: one of the three recipes of
+[Bring-up](#8-bring-up), chosen by the build's display driver (`blns_t.caps.dif_type`).
 
 ### 3.1 Quick start
 
@@ -228,7 +227,7 @@ blns_status_t video_init(void)
 }
 ```
 
-The library calls are thin: each names the register it writes. The
+The library calls are thin: the comments above name the register each one writes. The
 [programming model](programming_model.md) explains the registers behind each step,
 and the [GPU command set](gpu_commands.md) the faster ways to draw.
 
@@ -248,28 +247,29 @@ and the [GPU command set](gpu_commands.md) the faster ways to draw.
   address); `blns_alpha_of` gives the alpha of a pixel of an image. `blns_vram_ptr` / `blns_vram_pa` / `blns_vram_wa` / `blns_vram_ba` convert between
   them and window pointers; `blns_surf_rect` gives the first pixel visited of a
   mirrored rectangle.
-- **Status codes.** Every call that can fail returns `blns_status_t` (a `void` call has
-  no precondition): `BLNS_OK`, or an argument out of range for this build
-  (`BLNS_ERR_PARAM`), a feature that is not built (`BLNS_ERR_ABSENT`: nothing is
-  sent, so a graphics library can fall back to its own software renderer; also every
-  DBI call on a DPI build and the reverse), a GPU that is disabled or stopped on an
-  invalid command (`BLNS_ERR_GPU`, so that no call spins on a FIFO that cannot
-  drain), a call out of order or a wait that needs the refresh to run
-  (`BLNS_ERR_STATE`), no answer on the HDMI DDC
-  (`BLNS_ERR_BUS`), no Belenos at the base address (`BLNS_ERR_ID`), a command list
-  that overflowed (`BLNS_ERR_FULL`), a wait ended by the wait hook or the poll limit
-  (`BLNS_ERR_TIMEOUT`), no room in non-blocking mode (`BLNS_ERR_BUSY`), a platform
-  header that does not match the hardware (`BLNS_ERR_CONFIG`, from `blns_init`), work
-  dropped by a recover before a fence (`BLNS_ERR_DROPPED`, from
-  `blns_gpu_fence_status` and `blns_gpu_wait_fence`). `BLNS_ERR_GPU` also covers a
-  recover requested while a call waits for FIFO room (that call is not sent; the next
-  one performs the recover and is sent: [Recovery](#6-recovery)); `BLNS_ERR_STATE` a
-  session or pointer not set and a fence tag no fence will reach.
-- **Checked before sending.** A pitch of 0 is replaced by the display pitch at the
+- **Status codes.** Every call that can fail returns `blns_status_t`; a `void` call has
+  no precondition.
+
+  | Status | Meaning |
+  |---|---|
+  | `BLNS_OK` | success |
+  | `BLNS_ERR_PARAM` | an argument out of range for this build |
+  | `BLNS_ERR_ABSENT` | a feature that is not built: nothing is sent, so a graphics library can fall back to its own software renderer. Also every DBI call on a DPI build and the reverse |
+  | `BLNS_ERR_GPU` | the GPU is disabled or stopped on an invalid command (no call spins on a FIFO that cannot drain), or a recovery was requested while the call waited for FIFO room: that call is not sent; the next one performs the recovery and is sent ([Recovery](#6-recovery)) |
+  | `BLNS_ERR_STATE` | a call out of order, a session or pointer not set, a wait that needs the refresh to run, a fence tag no fence will reach |
+  | `BLNS_ERR_BUS` | no answer on the HDMI DDC |
+  | `BLNS_ERR_ID` | no Belenos at the base address |
+  | `BLNS_ERR_FULL` | a command list that overflowed |
+  | `BLNS_ERR_TIMEOUT` | a wait ended by the wait hook or the poll limit |
+  | `BLNS_ERR_BUSY` | in non-blocking mode: no FIFO room, or a DPI or HDMI setter while an earlier `UPDATE` is still pending; nothing is sent. From `blns_gpu_fence_status`: the fence is not reached yet |
+  | `BLNS_ERR_CONFIG` | a platform header that does not match the hardware (from `blns_init`) |
+  | `BLNS_ERR_DROPPED` | work dropped by a recovery before a fence (from `blns_gpu_fence_status` and `blns_gpu_wait_fence`) |
+
+- **Pitch, sizes and ranges.** A pitch of 0 is replaced by the display pitch at the
   call (`blns_display_pitch`: `REFR_PITCH` when set, else the frame width, halved with
   pixel doubling), so a later mode or size change does not move a queued drawing. This
-  is the driver's rule: the GPU's own pitch 0, in words pushed raw, is the frame width
-  and ignores `REFR_PITCH` ([commands](gpu_commands.md#7-commands)). A
+  is the driver's rule only: in raw words, the GPU's pitch 0 is the frame width and
+  ignores `REFR_PITCH` ([commands](gpu_commands.md#7-commands)). A
   width or height of 0 draws nothing; above `caps.size_max` (2^min(`DIM_W`, 14) − 1)
   it is `BLNS_ERR_PARAM`. x/y positions outside −2048 … 2047 and vertices and line end
   points outside 16 bits return `BLNS_ERR_PARAM` instead of wrapping (clip to the
@@ -286,11 +286,10 @@ and the [GPU command set](gpu_commands.md) the faster ways to draw.
   `blns_gpu_colour_set` (sent only when the GPU's fill colour differs), never the colour
   an earlier call happened to leave.
 - **No call draws with state the API never set.**
-  - Ops 13–15 compare S with a transparent colour on every `EXEC`: a blit sends
-    `blns_blit_t.transparent` (0 by default) whether `transp` is set or not, and a fill or
-    a plain copy, which take none, send 0, the same value as a zero `blns_blit_t` (a
-    session colour would make the result depend on an earlier call). Sent only
-    when the GPU's differs.
+  - Ops 13–15 compare S with a transparent colour on every `EXEC`, so the driver always
+    defines it: a blit sends `blns_blit_t.transparent` (0 by default) whether `transp` is
+    set or not, and a fill or a plain copy, which take none, send 0. The word is sent
+    only when the GPU's value differs.
   - The remap table, the mask plane and the alpha plane are pointers the GPU keeps: a
     blit, expansion, texture, `remap_rect` or `remap_tri_xy` that uses one before
     `blns_gpu_remap_table` / `blns_gpu_mask_plane` / `blns_gpu_alpha_plane` returns
@@ -298,8 +297,8 @@ and the [GPU command set](gpu_commands.md) the faster ways to draw.
     remap or `src_alpha` is checked at each of its draws, as the session outlives the
     pointer. `blns_gpu_alpha_plane` is always sent (2 words). The pointers are unknown again after `RESET_STATE`
     (`blns_gpu_enable(true)`, `blns_gpu_reset_state`), after `blns_gpu_recover` (a
-    `SET_AUX` still in the FIFO is flushed) and after `blns_gpu_forget`, and from
-    `blns_init` on; `GPU_EN = 0` keeps them. A list
+    `SET_AUX` still in the FIFO is flushed) after `blns_gpu_forget` and after
+    `blns_init`; `GPU_EN = 0` keeps them. A list
     recorded without `BLNS_LIST_INHERIT` starts with them unknown and sets its own;
     what a list sets or resets applies to the caller at each `blns_gpu_list_call`.
     `remap_rect` and `remap_tri_xy` (a FILL with `REMAP` `DST`) are refused at 16 bpp
@@ -310,22 +309,22 @@ and the [GPU command set](gpu_commands.md) the faster ways to draw.
     `expand_begin` or `_set`; `tex_shade`, `tex_step`, `texrect_xy`, `tritex_xy` after
     `tex_begin` or `_set`; else `BLNS_ERR_STATE`. Each session keeps its own
     destination pitch, and a session call that does not return `BLNS_OK` changes no
-    session. Sessions are the driver's and survive recover, enable and lists.
+    session. Sessions are the driver's and survive a recovery, `blns_gpu_enable` and lists.
   - Lines: ops 13–15 compare the line colour with `SET_TRANSP`, which is `bg` with
     `opaque` (the gap colour) and 0 otherwise, sent only when the GPU's differs. The
     pen is tracked like the settings above: `LINE_PEN` is sent only when a line does
     not start where the last one ended, so a connected segment costs 2 words; it is
-    unknown after a recover, `blns_gpu_forget`, a raw push and around lists, and
+    unknown after a recovery, `blns_gpu_forget`, a raw push and around lists, and
     (0, 0) after `RESET_STATE`. The pattern phase is the GPU's (0 after every
     flush); `phase_reset` sets it on purpose, and a list that wants a known rhythm
-    sets it on its first line. Lines refuse address mode: before
-    `blns_gpu_xy_begin`, `BLNS_ERR_STATE`.
+    sets it on its first line. Lines need x/y mode: before
+    `blns_gpu_xy_begin` they return `BLNS_ERR_STATE`.
   - The blend rule (`blns_gpu_blend_rule`: `BLNS_MIX_ROUND`, the reset, or `BLNS_MIX5`,
     LVGL's) is a session setting of the driver: nothing is pushed by the call, the rule
-    goes with the next `SET_ALPHA` word (`blns_gpu_alpha`). It survives a recover and
+    goes with the next `SET_ALPHA` word (`blns_gpu_alpha`). It survives a recovery and
     lists, and is back to `BLNS_MIX_ROUND` after `blns_gpu_reset_state` and
-    `blns_gpu_enable(true)`. Without blending `BLNS_MIX_ROUND` returns `BLNS_OK`,
-    `BLNS_MIX5` `BLNS_ERR_ABSENT`.
+    `blns_gpu_enable(true)`. Without blending, `BLNS_MIX_ROUND` returns `BLNS_OK`
+    and `BLNS_MIX5` returns `BLNS_ERR_ABSENT`.
   - The texture filter (`blns_tex_t.bilinear`, `border_transparent`) goes with the
     texture: `SET_AUX` `TEX_FILTER` is sent by `blns_gpu_tex_begin` / `_set` when it
     differs from the GPU's or is unknown. `bilinear` without `caps.gpu_bilinear` is
@@ -353,22 +352,22 @@ and the [GPU command set](gpu_commands.md) the faster ways to draw.
   (`BLNS_ERR_STATE`) when no frames flow, since the GPU would wait for ever; the frame
   waits end (`BLNS_ERR_STATE`) when frames stop flowing. `GPU_STAT.ERR` is tested where
   a call waits for FIFO room (`BLNS_ERR_GPU`): a call whose words fit pushes them into
-  the stopped FIFO and returns `BLNS_OK`, the recover drops them, and the fences tell
-  ([Recovery](#6-recovery)). A timeout never cuts a helper's command:
+  the stopped FIFO and returns `BLNS_OK`; the recovery drops them, and the fence status
+  reports it ([Recovery](#6-recovery)). A timeout never cuts a helper's command:
   - A GPU call that fits the FIFO waits for room for all its words before the first
     one: a timeout sends nothing.
   - A helper longer than the FIFO (a textured triangle or an affine blit sending every
     setting again can exceed 16 words; in an 8-word FIFO outlines, blits, triangles and
     textured spans too) goes command by command as room appears, each command with its
     operand, `SET_SRC IMM` with its `EXEC`. A timeout returns between two commands: the
-    stream is in step, the next call sends every setting again, no recover. The
-    commands sent run: the call's `EXEC` is its last command, so nothing is drawn,
-    except an outline, which may have some edges drawn.
+    stream is in step, the next call sends every setting again, no recovery. The
+    commands already sent run, but the call's `EXEC` is its last command, so nothing is
+    drawn (except an outline, which may have some edges drawn).
   - Immediate data (`blns_gpu_blit_imm`, `blns_gpu_expand_imm`) goes word by word once
     its `EXEC` is sent: a timeout (or a GPU error) in it discards the rectangle
     (`blns_gpu_discard`: `GPU_CTRL.DISCARD`, the GPU abandons it where the data stop, the
     pixels already drawn stay) and returns `BLNS_ERR_TIMEOUT`; the stream is in step,
-    the work queued before runs, no recover.
+    the work queued before runs, no recovery.
   - A raw `blns_gpu_push` longer than the FIFO goes word by word (the driver does not
     parse raw words: a call may start or end inside a command): a timeout in it is
     discarded the same way (the command it cut is dropped by the GPU).
@@ -376,8 +375,8 @@ and the [GPU command set](gpu_commands.md) the faster ways to draw.
   find room for all its words, and a DPI setter while an update is pending, return
   `BLNS_ERR_BUSY` with nothing sent; `blns_gpu_space` tells the free FIFO words. A
   call longer than the FIFO needs it empty, then goes on as when blocking (a timeout
-  then as above). A game queues a present (`blns_gpu_present_copy`) and goes on with
-  CPU work instead of blocking behind the frame end once the FIFO is full.
+  then as above). For example, a game queues a present (`blns_gpu_present_copy`) and
+  goes on with CPU work instead of blocking until the frame ends once the FIFO is full.
 - **Fences and lists.** Fences are `FENCE AUTO` (`GPU_FENCE` + 1 when reached): the
   driver predicts the tags, also for fences recorded in a list and replayed by each
   call, so `GPU_FENCE` never goes back. `blns_gpu_list_call` pushes `CALL` and a fence:
@@ -388,18 +387,16 @@ and the [GPU command set](gpu_commands.md) the faster ways to draw.
   FIFO room counted they store their words straight into `GPU_CMD` (about 35–45
   instructions with `-Os`); the batches
   (`blns_gpu_spans`, `blns_gpu_fills_xy`, `blns_gpu_text_xy`) loop over them. A whole
-  call (`blns_gpu_fill`, `copy`) costs about 120–140 instructions; `GPU_STAT` is read
-  once per FIFO-full and the enable bit is cached. Build note: `-O2` (or
-  `-msave-restore` off) on the application's hot files helps more than anything in the
+  call (`blns_gpu_fill`, `copy`) costs about 120–140 instructions. Compiling the application's hot
+  files with `-O2` (or without `-msave-restore`) gains more than any change in the
   driver.
-- **Platform services.** See [Porting](#2-porting).
 
 ### 4.1 Interface policy
 
-During the 0.x previews the interface may change from one release to the next; the
-[changelog](../CHANGELOG.md) lists each change. From 1.0.0, within a major version:
-source compatibility, not binary: rebuild the driver with the application (as every
-build does). Structures grow only at the end and a zero field keeps the earlier
+During the 0.x previews the interface could change from one release to the next; the
+[changelog](../CHANGELOG.md) lists each change. From 1.0.0, a major version keeps source
+compatibility, not binary compatibility: rebuild the driver with the application (as
+every build does). Structures grow only at the end and a zero field keeps the earlier
 behaviour, so designated initialisers keep compiling. New calls and status codes may
 be added; existing names and meanings stay.
 
@@ -413,23 +410,23 @@ interrupt handler, another task):
 
 | Call | Why |
 |---|---|
-| `blns_irq_status`, `blns_irq_clear`, `blns_irq_service` | registers only (`irq_service` requests a recover on `GPU_ERR`) |
-| `blns_gpu_recover_request` | sets a flag: the owner performs the recover at its next GPU call |
+| `blns_irq_status`, `blns_irq_clear`, `blns_irq_service` | registers only (`irq_service` requests a recovery on `GPU_ERR`) |
+| `blns_gpu_recover_request` | sets a flag: the owner performs the recovery at its next GPU call |
 | `blns_gpu_fence_done`, `blns_gpu_list_busy`, `blns_gpu_fifo_low` | one register read |
-| `blns_gpu_fence_status` | register reads (from another context the result can lag the owner's last recover) |
+| `blns_gpu_fence_status` | register reads (from another context the result can lag the owner's last recovery) |
 | `blns_frame_num`, `blns_frame_abandoned`, `blns_flip_done`, `blns_refresh_running`, `blns_frames_flowing` | register reads |
 | `blns_dpi_scan_line`, `blns_dpi_present` | register reads |
 
 `blns_gpu_enable(false)` and `blns_gpu_discard` from another context break the stream
 (the next word pushed is decoded as a command, or a whole command is dropped). For
-interrupt-driven waits enable `BLNS_IRQ_GPU_FENCE`, `BLNS_IRQ_REFR_DONE` or
-`BLNS_IRQ_GPU_FIFO_LOW`, call `blns_irq_service` in the handler, and let the wait hook
+interrupt-driven waits enable `BLNS_IRQ_GPU_FENCE_Msk`, `BLNS_IRQ_REFR_DONE_Msk` or
+`BLNS_IRQ_GPU_FIFO_LOW_Msk`, call `blns_irq_service` in the handler, and let the wait hook
 sleep until it has run. `blns_gpu_wait_space(dev, words)` sets `GPU_FIFO_LOW.THRESH`
 to `words − 1` before its first hook call (the write re-arms the event: no lost
 wake-up), so such a hook wakes when the words fit; it writes the threshold of
 `blns_gpu_fifo_low_set` back at the end. `blns_gpu_fifo_low_set` is the raw threshold
 for a producer that manages the interrupt itself (half the FIFO after `blns_init`,
-kept by `blns_gpu_enable` and the recover).
+kept by `blns_gpu_enable` and the recovery).
 
 ---
 
@@ -437,8 +434,8 @@ kept by `blns_gpu_enable` and the recover).
 
 A GPU that stops on a refused command (`GPU_STAT.ERR`), or `GPU_EN = 0`, loses the work
 queued behind it (a raw push or immediate data cut by a timeout loses only the command
-it cut: the driver discards it at once, [waiting](#4-conventions)). The recover puts
-the stream back in order, and the fences tell which work was lost:
+it cut: the driver discards it at once, [waiting](#4-conventions)). The recovery puts
+the stream back in order, and the fence status says which work was lost:
 
 - **The owner recovers.** `blns_gpu_recover` runs in the owner's context: one
   `GPU_CTRL` write, `ABORT | CLEAR_ERR | DISCARD` (whatever a cut push left owed, an
@@ -447,11 +444,11 @@ the stream back in order, and the fences tell which work was lost:
   set again). `blns_gpu_error` reads the cause first, when it matters.
 - **Any other context requests it.** An interrupt handler on `GPU_ERR` or a watchdog
   calls `blns_gpu_recover_request`, or `blns_irq_service` with `BLNS_IRQ_GPU_ERR_Msk` in
-  its mask: the owner performs the recover at the start of its next GPU call (the inline
+  its mask: the owner performs the recovery at the start of its next GPU call (the inline
   fast paths included), which is then sent, so a FIFO it is pushing is never flushed
   under it. Its waits end: a call waiting for FIFO room returns `BLNS_ERR_GPU` (what a
-  call longer than the FIFO sent is dropped by the recover), `blns_gpu_wait` and `blns_gpu_wait_fence` perform the recover.
-- **The fences tell.** `blns_gpu_fence_status(dev, tag)` says what became of the work
+  call longer than the FIFO sent is dropped by the recovery), `blns_gpu_wait` and `blns_gpu_wait_fence` perform the recovery.
+- **The fence status reports.** `blns_gpu_fence_status(dev, tag)` says what became of the work
   pushed before a fence (or a list's `list->tag`); `blns_gpu_wait_fence` waits for the
   first status other than `BLNS_ERR_BUSY`:
 
@@ -459,17 +456,17 @@ the stream back in order, and the fences tell which work was lost:
   |---|---|
   | `BLNS_OK` | drawn: the fence was reached |
   | `BLNS_ERR_BUSY` | not reached yet, the GPU runs |
-  | `BLNS_ERR_GPU` | not reached, and will not be: the GPU stopped on an error, is disabled, or a recover is requested; after the recover it reads `BLNS_ERR_DROPPED` |
-  | `BLNS_ERR_DROPPED` | dropped by a recover (or `GPU_EN = 0`): it may be partly drawn |
+  | `BLNS_ERR_GPU` | not reached, and will not be: the GPU stopped on an error, is disabled, or a recovery is requested; after the recovery it reads `BLNS_ERR_DROPPED` |
+  | `BLNS_ERR_DROPPED` | dropped by a recovery (or `GPU_EN = 0`): it may be partly drawn |
   | `BLNS_ERR_STATE` | the GPU is idle and the tag unreached: a tag no fence will reach (raw fences, a list called by other means) |
 
   The work a fence covers starts after the fence before it: the first fence pushed after
-  a recover that dropped unfenced work reads `BLNS_ERR_DROPPED` too. A tag carries the
+  a recovery that dropped unfenced work reads `BLNS_ERR_DROPPED` too. A tag carries the
   stream it was pushed in (bits [31:24]) and the driver moves `GPU_FENCE` past the
   dropped tags, so a tag is never reused and `blns_gpu_fence_done` /
   `blns_gpu_list_busy` read done. The status is exact for a fence pushed before at most
   one loss; one pushed before two or more reads `BLNS_ERR_DROPPED` even when it was
-  reached (conservative).
+  reached.
 - **Raw pushes.** `blns_gpu_push` (raw words) makes the helpers re-send every setting and
   the pointers. A `FENCE` pushed raw, or a list called by other means than
   `blns_gpu_list_call`, moves `GPU_FENCE` behind the driver's back and breaks its tag
@@ -512,9 +509,9 @@ void draw_frame(void)                              // blns_irq_enable(&blns, BLN
 | Area | Functions |
 |---|---|
 | Set-up | `blns_init`, `blns_set_mode`, `blns_set_size`, `blns_set_orientation`, `blns_set_pix_double`, `blns_set_pitch`, `blns_display_pitch`, `blns_set_nonblocking` |
-| Frame buffers | `blns_set_frame`, `blns_select_frame`, `blns_flip`, `blns_flip_async`, `blns_flip_done` (`FRAME_SEL.LATCHED`: exact), `blns_flip_wait` (hooked, bounded), `blns_pixel_addr` |
-| VRAM | `blns_vram8/16/32`, `blns_vram_ptr`, `blns_vram_pa`, `blns_vram_wa`, `blns_vram_ba`, `blns_vram_contains`, `blns_surf_rect(dev, top_left, pitch, w, h, swap)`, `blns_vram_write_rect(dev, src, src_stride, pa, pitch, w, h)`, `blns_vram_read_rect(dev, pa, pitch, dst, dst_stride, w, h)` (source first, as the GPU copies), `blns_argb8888_to_rgb565a8` (staging: colours truncated as LVGL's `LV_COLOR_24_TO_16`, alphas copied) |
-| Refresh | `blns_refresh_period`, `blns_refresh_rate`, `blns_refresh_once`, `blns_refresh_stop`, `blns_refresh_running`, `blns_frames_flowing`, `blns_wait_frame`, `blns_wait_frames`, `blns_frame_num` (non-exclusive pacing), `blns_frame_abandoned` |
+| Frame buffers | `blns_set_frame`, `blns_select_frame`, `blns_flip`, `blns_flip_async`, `blns_flip_done` (`FRAME_SEL.LATCHED`: exact), `blns_flip_wait` (with the wait hook and the poll limit), `blns_pixel_addr` |
+| VRAM | `blns_vram8/16/32`, `blns_vram_ptr`, `blns_vram_pa`, `blns_vram_wa`, `blns_vram_ba`, `blns_vram_contains`, `blns_surf_rect(dev, top_left, pitch, w, h, swap)`, `blns_vram_write_rect(dev, src, src_stride, pa, pitch, w, h)`, `blns_vram_read_rect(dev, pa, pitch, dst, dst_stride, w, h)`, `blns_argb8888_to_rgb565a8` (staging: colours truncated as LVGL's `LV_COLOR_24_TO_16`, alphas copied) |
+| Refresh | `blns_refresh_period`, `blns_refresh_rate`, `blns_refresh_once`, `blns_refresh_stop`, `blns_refresh_running`, `blns_frames_flowing`, `blns_wait_frame`, `blns_wait_frames`, `blns_frame_num` (pacing; any number of users), `blns_frame_abandoned` |
 | Colour | `blns_lut_load`, `blns_lut_select`, `blns_lut_present` (double-buffered), `blns_lut_rotate`, `blns_hw_palette` |
 | Hardware cursor | `blns_cursor_shape` (rows and the column copy, `BLNS_CURSOR_WORDS` at a 128-aligned word), `blns_cursor_select`, `blns_cursor_colours`, `blns_cursor_hotspot`, `blns_cursor_move` (frame pixels), `blns_cursor_move_panel` (panel pixels: DPI placement and steps, orientation, doubling inverted), `blns_cursor_origin` (a windowed refresh's corner), `blns_cursor_show` (`caps.cursor`, `BLNS_HW_CURSOR`; else `BLNS_ERR_ABSENT`) |
 | Interrupts, debug | `blns_irq_enable`, `blns_irq_status`, `blns_irq_clear`, `blns_irq_service`, `blns_debug_freeze` |
@@ -529,7 +526,7 @@ void draw_frame(void)                              // blns_irq_enable(&blns, BLN
 | HDMI | DDC: `blns_dpi_ddc_read`, `blns_dpi_edid_read`, `blns_dpi_edid_parse`; mode: `blns_dpi_hdmi` (`blns_avi_t`); audio and packets: `blns_dpi_hdmi_audio` (`blns_audio_t`), `blns_dpi_hdmi_audio_cts`, `blns_dpi_hdmi_packet`, `blns_dpi_hdmi_spd` |
 | ILI9341 | `ili9341_init`, `ili9341_set_window`, `ili9341_display_on` |
 
-`belenos.h` documents each function; the [examples](#9-examples) below, the
+`belenos.h` documents each function; the [examples](#9-examples), the
 [programming model](programming_model.md) and the [GPU command set](gpu_commands.md)
 show them in context.
 
@@ -637,17 +634,17 @@ mode they return `BLNS_ERR_BUSY` instead). `blns_dpi_fit` and `blns_dpi_image_as
 read the active size back, so they come after `blns_dpi_config` (`BLNS_ERR_STATE`
 before). A scaled image needs a build with the scaler (`caps.dpi_scaler`, else
 `BLNS_ERR_PARAM`); without one, `blns_dpi_image(&blns, 320, 240, 0, 0)` shows the frame
-1:1, centred, with the border colour around it. The registers: [the built-in DPI driver](programming_model.md#10-the-built-in-dpi-driver).
+1:1, centred, with the border colour around it. The registers are described in [the built-in DPI driver](programming_model.md#10-the-built-in-dpi-driver).
 
 ### 8.3 HDMI monitor
 
 An HDMI build (`DIF_TYPE = 5`) is the DPI driver with a TMDS encoder: the same calls,
 with a standard mode, the monitor's EDID and a hot-plug service. The preset
 `BLNS_DPI_640X480_60` is exact on a 25.175 MHz pixel-domain clock with `CLK_DIV` 0
-([HDMI](programming_model.md#11-hdmi)). `blns_dpi_picture` places the frame at
-its own shape on a monitor that stretches the signal (the shape of its EDID, or a
-fallback), and the hot-plug service places it again once a monitor that did not answer
-at start-up does:
+([HDMI](programming_model.md#11-hdmi)). `blns_dpi_picture` sizes the image so
+that the frame keeps its shape on a monitor that stretches the signal (the monitor's
+shape comes from its EDID, or from a fallback), and the hot-plug service places it again
+when a monitor that did not answer at start-up appears:
 
 ```c
 #include "belenos.h"
@@ -686,7 +683,7 @@ and audio are the optional steps below.
 
 With the DDC register (`caps.dpi_ddc`, an HDMI build with
 [`DPI_DDC`](programming_model.md#114-ddc)), the driver reads the monitor's EDID with
-an I2C master in software. The bit time comes from the caller: a function that waits
+an I2C controller in software. The bit time comes from the caller: a function that waits
 a quarter of a bit, 2.5 µs for the standard 100 kHz.
 
 ```c
@@ -717,8 +714,8 @@ answer at start-up appears.
 With data islands (`caps.dpi_island`), `blns_dpi_hdmi()` switches the link to HDMI
 signalling with an AVI InfoFrame; `NULL` returns to DVI. HDMI mode needs a timing whose
 `CLK_DIV` is 0, and the InfoFrame a horizontal blanking of at least 63 pixels (every
-standard mode has more): without them the link stays DVI or goes without InfoFrame,
-with no error ([HDMI mode](programming_model.md#112-hdmi-mode)).
+standard mode has more): otherwise the link stays DVI, or sends no InfoFrame, and
+no error is returned ([HDMI mode](programming_model.md#112-hdmi-mode)).
 
 ```c
 const blns_avi_t avi = { .vic = 1u, .picture = BLNS_AVI_PICTURE_4_3,
@@ -731,7 +728,7 @@ blns_dpi_hdmi(&blns, &avi);
 | `vic` | the CTA-861 video code of the mode (1: 640 × 480 at 60 Hz; 0: none) |
 | `picture` | `BLNS_AVI_PICTURE_4_3` or `BLNS_AVI_PICTURE_16_9`: the shape of the signal's picture |
 | `active` | `BLNS_AVI_ACTIVE_SAME`, `_4_3`, `_16_9`, `_14_9`: the shape of the useful part, centred in the picture |
-| `quant` | `BLNS_AVI_QUANT_DEFAULT` (0), `_LIMITED` (16–235), `_FULL` (0–255): the RGB quantization range; `_FULL` for a framebuffer drawn in 0–255 on a CE timing (a `vic` other than 0 and 1, whose default is limited), when the sink's EDID allows it: `blns_avi_quant_auto(&edid)` gives `_FULL` when the EDID's Video Capability Data Block sets QS (`edid.quant_select`), else `_DEFAULT` |
+| `quant` | `BLNS_AVI_QUANT_DEFAULT` (0), `_LIMITED` (16–235), `_FULL` (0–255): the RGB quantisation range; `_FULL` for a framebuffer drawn in 0–255 on a CE timing (a `vic` other than 0 and 1, whose default is limited), when the sink's EDID allows it: `blns_avi_quant_auto(&edid)` gives `_FULL` when the EDID's Video Capability Data Block sets QS (`edid.quant_select`), else `_DEFAULT` |
 
 A second call while the InfoFrame is sent changes its fields at the next frame start,
 without a gap (it waits for an earlier `UPDATE` first, and for a start in progress).
@@ -742,7 +739,7 @@ With audio (`caps.dpi_audio`), `blns_dpi_hdmi_audio()` sends the I2S input to th
 with the clock regeneration and the audio InfoFrame; it needs HDMI mode on
 (`blns_dpi_hdmi()` with an AVI argument), and the line rate and blanking of
 [HDMI audio](programming_model.md#113-hdmi-audio). `n` is a multiple of 128 (6272
-at 44.1 kHz, 6144 at 48 kHz, 4096 at 32 kHz; since the CTS is measured, others work);
+at 44.1 kHz, 6144 at 48 kHz, 4096 at 32 kHz; other values work, since the CTS is measured);
 the call clears `AUD` and writes `n` until it reads back (the hardware ignores the
 write until the pixel domain has stopped the audio).
 `NULL` stops the audio, and so does `blns_dpi_hdmi(&blns, NULL)`, along with the
@@ -844,8 +841,8 @@ blns_gpu_fence(&blns, true, NULL);                   // GPU_FENCE interrupt when
 
 **Team colours through a remap table** (8 bpp, x/y mode set with `blns_gpu_xy_begin`; a
 256-entry table at VRAM word 0x9000, a multiple of 64): the same sprite drawn for the blue
-team as stored and for the red team through the table, which swaps palette entries 16–19
-for 32–35 and leaves the others.
+team as stored and for the red team through the table, which maps palette entries 16–19
+to 32–35 and leaves the others.
 
 ```c
 volatile uint8_t *t = blns_vram8(&blns) + 4u * 0x9000u;    // entry i at byte i

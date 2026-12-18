@@ -9,7 +9,52 @@ reports in `BLNS_ID`; what a major, minor or patch version may change is describ
 
 | Version | Date |
 |---|---|
+| [1.0.0](#v1.0.0) | Dec 18, 2026 |
 | [0.1.0-preview](#v0.1.0-preview) | Nov 14, 2026 |
+
+<a id="v1.0.0"></a>
+
+## 1.0.0
+
+First stable release. The register map, the command encoding, the parameters, the ports
+and the driver's interface are now frozen within major version 1
+([versions](doc/register_map.md#3-versions),
+[interface policy](doc/driver_guide.md#41-interface-policy)).
+The hardware is unchanged from 0.1.0-preview apart from the version it reports.
+
+### Changed
+
+- `BLNS_ID` reads `0x0100_0000` (version 1.0.0), and the driver accepts major version 1
+  only (`BLNS_MAJOR_SUPPORTED`).
+- The FuseSoC core is `arvern:belenos:belenos:1.0.0`.
+- The LVGL benchmark bench (`bench/lvgl_bench`) instantiates aRVern core 1.1.0 (it
+  connects `ccsr_ren_o`); the IP itself does not depend on the core.
+- Synthesis: the example library set-up the guide refers to
+  (`libraries/setup_lib_example.tcl`) is now in the repository, and a library set-up can
+  set the pixel-clock period (`PCLK_PERIOD`) as it sets `CLOCK_PERIOD`.
+
+### Verification
+
+- The bench now checks in every simulation that the GPU has at most one VRAM read in
+  flight, the assumption of the tap-cache formal proof.
+
+### Documentation
+
+- Interactive figures of the GPU and the display interface, shown as GIFs on GitHub.
+- Guides corrected and tightened: the driver guide's interrupt-enable names
+  (`BLNS_IRQ_*_Msk`) and status-code table, the field-name exceptions of the DPI and HDMI
+  registers, the prerequisites and tiers of the simulation guide.
+
+### Upgrading from 0.1.0-preview
+
+1. Rebuild the driver with the application: a 0.1.0 driver refuses a 1.0.0 Belenos
+   (`BLNS_ERR_ID`), and a 1.0.0 driver refuses a 0.1.0 one.
+2. Software that compares `BLNS_ID` itself: the value is now `0x0100_0000`.
+3. FuseSoC: depend on `arvern:belenos:belenos:1.0.0`.
+4. To run the LVGL benchmark, check out aRVern core 1.1.0 next to this repository.
+
+The registers, the commands, the parameters, the ports and the driver's calls are
+unchanged.
 
 <a id="v0.1.0-preview"></a>
 
@@ -26,7 +71,7 @@ First public release, a preview for evaluation, integration trials and feedback.
   [integration guide](doc/integration_guide.md)).
 - **2D GPU:** fill, copy, transparent copy, sixteen raster operations, text expansion,
   textured spans, command lists, fences, a FIFO low-water threshold (`GPU_FIFO_LOW`) and
-  the discard of a command cut by its pusher (`GPU_CTRL` `DISCARD`); optionally x/y
+  the discard of a command its pusher left unfinished (`GPU_CTRL` `DISCARD`); optionally x/y
   coordinates with clipping, affine blits, gradient fills, alpha blending, triangles,
   palette remap, a mask plane on copies and an immediate source of CPU pixels
   ([GPU commands](doc/gpu_commands.md)).
@@ -74,10 +119,10 @@ First public release, a preview for evaluation, integration trials and feedback.
 - **Code coverage:** 100 % line, branch and toggle after waivers, every waiver argued in
   `sim/rtl_sim/run/waivers_cov.md`.
 - **Formal proofs, lint and synthesis:** formal proofs of the VRAM arbiter, the FIFOs, the
-  VRAM window, the register port and the DPI clock-domain crossings; Verilator and VC
+  VRAM window, the register port, the DPI clock-domain crossings, the GPU's bilinear tap
+  cache and its out-of-range stop; Verilator and VC
   Static lint on every shared configuration; Design Compiler synthesis with scan
-  insertion, the 9.0 ns period met in every configuration
-  ([synthesis guide](doc/synthesis_guide.md)).
+  insertion ([synthesis guide](doc/synthesis_guide.md)).
 - **Software and boards:** driver host tests, an LVGL host test against LVGL's software
   renderer, the LVGL benchmark per persona ([performance](doc/performance.md)), and the
   board builds and application regressions in

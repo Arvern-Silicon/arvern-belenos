@@ -56,8 +56,8 @@ GROUPS = ["smoke", "regs", "gpu", "bk", "dbi", "dpi"]
 # ./run_all tier: (sweep mode, option, content)
 TIERS = [
     ("T0", "smoke", "`-tier T0`", "the `smoke_*` tests in every configuration"),
-    ("T1", "fast", "`-fast` (the default)", "every test of the default build and of the shipped Tang HDMI build, the blending, per-pixel alpha, triangle, random-stream and discard tests and the bilinear tests in the ultra build"),
-    ("T2", "release", "`-tier T2`", "the personas and the deployed builds, the Tang HDMI build with the clock gate and under jitter, bilinear without blending (`classic_bil`), the F bound error's prefix behind run-ahead, a two-cycle macro, the DPI refresh and a small VRAM (`sim_bnd_*`), the random command stream with four seeds in six builds"),
+    ("T1", "fast", "`-fast` (the default)", "every test of the default build and of the deployed Tang HDMI build; in the ultra build, the blending, per-pixel alpha, triangle, random-stream, discard and bilinear tests"),
+    ("T2", "release", "`-tier T2`", "the personas and the deployed builds, the Tang HDMI build with the clock gate and under jitter, bilinear without blending (`classic_bil`), the GPU's out-of-range stop with run-ahead, a two-cycle macro, the DPI refresh and a small VRAM (`sim_bnd_*`), the random command stream with four seeds in six builds"),
     ("T3", "all", "`-tier T3`, `-rtl_sweep`", "every configuration, and the functional-coverage gate"),
 ]
 

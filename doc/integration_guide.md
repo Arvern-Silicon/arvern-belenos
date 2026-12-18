@@ -4,7 +4,7 @@
 
 # Belenos integration guide
 
-*A 32-bit frame-buffer graphic controller with two AHB-Lite ports, a 2D GPU and built-in
+*A 32-bit frame-buffer graphics controller with two AHB-Lite ports, a 2D GPU and built-in
 display drivers: MIPI-DBI (8080 and SPI), MIPI-DPI with scaling, and HDMI with audio.*
 
 *For SoC integrators: the parameters and personas, the ports and tie-offs, clocks and
@@ -50,7 +50,7 @@ are in [memory_and_ahb.md](memory_and_ahb.md), the area in
 
 ## 1. Overview
 
-Belenos is the graphic controller of the aRVern ecosystem, built around a 32-bit
+Belenos is the graphics controller of the aRVern ecosystem, built around a 32-bit
 datapath and AHB-Lite and derived from the openGFX430 controller. It keeps a frame buffer
 in a single-port video memory (VRAM), refreshes an external display panel from it, and
 gives software two ways to draw into it:
@@ -62,10 +62,13 @@ gives software two ways to draw into it:
 
 The panel side is a pixel stream, the **Belenos Display Interface (BDI)**. A built-in
 MIPI-DBI driver turns it into the 8080 parallel bus or 4-wire SPI of ILI9341-class
-panels, and a built-in MIPI-DPI driver into the timing and RGB lines of a parallel RGB
-panel, with scaling, or with its TMDS encoder into the symbols of an HDMI (DVI) link;
-an integrator who needs another panel type replaces the driver with
-their own and leaves the controller unchanged.
+panels. A built-in MIPI-DPI driver turns it into the timing and RGB lines of a parallel
+RGB panel, with scaling, or, with its TMDS encoder, into the symbols of an HDMI
+link. An integrator who needs another panel type replaces the driver with their own and
+leaves the controller unchanged.
+
+From 1.0.0, parameters, ports and registers are frozen within a major version
+([versions](register_map.md#3-versions)).
 
 ### 1.1 Features
 
@@ -77,7 +80,7 @@ their own and leaves the controller unchanged.
 | Orientation | eight scan orders (X, Y and column swaps) for landscape/portrait panels and mirroring; pixel doubling (a half-size frame shown at full size) |
 | Cursor | optional hardware cursor: 32 × 32 pixels, three RGB888 colours and transparency, a hotspot, overlaid on the frame sent (it turns, doubles and scales with the picture), moved tear-free at frame starts |
 | Refresh | period timer or manual one-shot, frame countdown and free-running frame number, the latched frame index (exact flip completion), start/done interrupts |
-| GPU | FILL, COPY, COPY with transparency, one-word horizontal spans, colour expansion of 1/2/4/8-bit images (text), textured spans; 16 raster operations; independent source and destination swaps; a command FIFO of 8 to 64 words (8 by default) and command lists read from VRAM. Optional, one parameter each: x/y coordinates with a clip window and affine blits (scaling, rotation, texture mapping, source bounds), gradient fills, alpha blending at 16 bpp (constant and coverage masks), flat and textured triangles (sub-pixel vertices, top-left rule, affine texture mapping), palette remap through a table in VRAM (house colours, shading, fades), a 1-bpp mask plane on copies (one-pass masked sprites, stencils), an immediate source (CPU pixels and ROM glyphs pushed through the command FIFO, in order with the drawing), self-incrementing fences and a FIFO low-water interrupt |
+| GPU | FILL, COPY, COPY with transparency, one-word horizontal spans, colour expansion of 1/2/4/8-bit images (text), textured spans; 16 raster operations; independent source and destination swaps; a command FIFO of 8 to 64 words (8 by default) and command lists read from VRAM; self-incrementing fences and a FIFO low-water interrupt. Optional, one parameter each: x/y coordinates with a clip window and affine blits, gradient fills, alpha blending at 16 bpp, flat and textured triangles, palette remap through a table in VRAM, a 1-bpp mask plane on copies, an immediate source (CPU pixels and ROM glyphs pushed through the command FIFO, in order with the drawing) |
 | Display | 8080-16 parallel bus and/or SPI (DBI type C option 3), hardware window, full-screen fill, scanline or TE synchronisation; or parallel RGB (DPI): programmable timing and polarities, image placement and nearest or bilinear scaling, optional separate pixel clock, panel detect; or HDMI (DVI signalling): the DPI driver with a TMDS encoder, three 10-bit symbols per pixel for a serialiser, HDMI mode with an InfoFrame per frame, stereo audio from an I2S input with a generic packet (an SPD InfoFrame, for instance), and the DDC lines for the monitor's EDID; or the BDI exported for a custom driver |
 | Bus | two AHB-Lite subordinates: a 4 KB register port and a VRAM window |
 | SoC features | clock-request output for clock gating, a level interrupt, a debug freeze of refresh and GPU, an optional user-mode access check |
@@ -88,12 +91,11 @@ their own and leaves the controller unchanged.
 
 The **register port** decodes onto an internal register bus that reaches the global
 registers, the GPU, the colour LUT and the display driver's register
-window. Three requesters share the single-port **VRAM** through the arbiter: the
-backend (the refresh), the AHB window and the GPU, plus the window's
-read ahead. The **backend** reads the
+window. Four requesters share the single-port **VRAM** through the arbiter: the
+backend (the refresh), the AHB window, the GPU and the window's
+read-ahead. The **backend** reads the
 frame, unpacks the pixels, converts them to RGB888 through the hardware tables or the
-LUT, lays the hardware cursor over them, and streams them to the display driver. The
-cursor's shape words share the backend's requester, told apart by its read tag.
+LUT, lays the hardware cursor over them, and streams them to the display driver.
 
 VRAM arbitration, highest priority first:
 
@@ -102,30 +104,15 @@ VRAM arbitration, highest priority first:
 2. the AHB window;
 3. the GPU;
 4. the backend, prefetching ahead;
-5. the window's read ahead, only in a cycle no other requester wants.
+5. the window's read-ahead, only in a cycle no other requester wants.
 
-A refresh therefore never starves, and the CPU's accesses are served before the GPU's,
-except that a GPU which has lost 7 cycles in a row to the window takes the
-next one: a back-to-back bus manager on the window cannot stop the GPU.
+A refresh therefore never starves. The CPU's accesses are served before the GPU's, but
+a GPU that has lost 7 cycles in a row to the window takes the next one, so back-to-back
+accesses on the window cannot stop it.
 
-Each requester is one slot of the arbiter's packed request vectors (request,
-urgent, write, byte enables, address, write data, read tag in; grant and read valid
-out). The arbiter follows every read it grants, with its requester and tag, through
-one shift register as deep as the read latency, and gives that requester its read
-valid when the data returns: no requester counts cycles. The policy above comes
-from the requester's class: urgent-capable (the backend), host
-(the window), normal (the GPU, then the backend) and idle-only (the read ahead),
-the lower slot first within a class. The window's grant is decoded from flops only (the window's request, the backend's
-urgent flag, the GPU's lost-cycle counter), never from an address compare nor from
-`bdi_refresh_active_i` (the backend's requests follow it through a flop), and it
-reaches flop inputs only: both ports' `hreadyout`, `hresp` and `hrdata` come from flops,
-so no VRAM-side path (a grant, a read valid, the macro's output) reaches the SoC bus,
-and the CPU behind it, in the same cycle. A window write that loses its cycle is posted
-(one word) and made in the next cycle the urgent refresh or the GPU's aged cycle
-leaves; until then the next window transfer and the next register-port transfer wait,
-so the order of the bus is kept for every observer inside Belenos (the GPU, the
-refresh, the window's own reads). The limit of 7 lost cycles is the parameter
-`AGE_MAX` of `blns_vram_arb`.
+The arbiter returns each read's valid to its requester when the data comes back, so no
+requester counts cycles ([arbiter requesters](memory_and_ahb.md#3-vram-macro)). The limit
+of 7 lost cycles is the parameter `AGE_MAX` of `blns_vram_arb`.
 
 ---
 
@@ -149,15 +136,12 @@ parameters are chosen separately.
 | `performance` | + alpha blending at 16 bpp, run-ahead, bilinear sampling, a command FIFO of 16 words | almost everything: + translucent fills, anti-aliased (A8) text and lines, image and layer opacity, smooth rotated and scaled images | 16-bit user interfaces | 94.5 kGates |
 | `ultra` | + triangles, a command FIFO of 32 words | + triangles and polygon fills | games and 3D effects | 122.8 kGates |
 
-The second column is what the hardware can do; how much a given software uses is up to
-it: the reference LVGL draw unit offloads opaque fills, borders and opaque image blits on
-every persona with a GPU, translucency and images with an alpha channel exactly as LVGL
-draws them (`performance`, `ultra`), and with its extensions images staged in the VRAM,
-layers in the VRAM, anti-aliased text (`performance`, `ultra`) and, opt-in and
-approximate, gradients and rotated or scaled images (`classic` and up; the images bilinear with anti-aliased edges in `performance` and `ultra`) ([what each persona offloads](lvgl_guide.md#43-what-each-persona-offloads);
-on LVGL's benchmark, × 1.05 without blending and × 1.95 to × 2.04 with it, the per-pixel alpha and bilinear sampling (× 1.71 with the exact draws only, at 480 × 272): [performance](performance.md)). The area is without the VRAM, LUT
-and line-buffer macros and without a display driver; the breakdown per block, the cost of
-each feature and of each display driver are in the
+The Hardware column is what the hardware can do; how much of it is used is up to the
+software. What the reference LVGL draw unit offloads on each persona is in the
+[LVGL guide](lvgl_guide.md#43-what-each-persona-offloads), and the gain on LVGL's
+benchmark in [performance](performance.md). The area excludes the VRAM, LUT and
+line-buffer macros and the display driver; the breakdown per block and the cost of each
+feature and display driver are in the
 [area results](synthesis_guide.md#1-area-results) of the synthesis guide.
 
 | Feature parameter | `light` | `essential` | `classic` | `performance` | `ultra` |
@@ -187,26 +171,26 @@ each feature and of each display driver are in the
 | `GPU_GRAD_EN` | 1 | 0, 1 | GPU [gradient fills](gpu_commands.md#14-gradient-fills) (`SET_GRAD`) |
 | `GPU_BLEND_EN` | 0 | 0, 1 | GPU [alpha blending](gpu_commands.md#16-blending) at 16 bpp (`SET_ALPHA` and its `MIX5` blend rule, `EXPAND` masks, anti-aliased lines, [RGB565A8 sources](gpu_commands.md#26-alpha-planes-rgb565a8): `SRC_FMT` 5, `SET_AUX` `ALPHA_PLANE`) |
 | `GPU_TRI_EN` | 0 | 0, 1 | GPU [triangles](gpu_commands.md#15-triangles) (`SET_V0`–`SET_V2`, `EXEC_FILL` `TRI`; textured with `EXEC_TEXRECT` `TRI`); needs `GPU_XY_EN` |
-| `GPU_FIFO_AW` | 3 | 3 … 6 | GPU command FIFO of 2^`GPU_FIFO_AW` words (8 to 64): a deeper FIFO lets the CPU queue more commands ahead of the GPU (longer pushes without a wait, longer runs between interrupts); command lists need none. 32 or 64 cost almost nothing in FPGA LUT RAM. Software reads the depth in `BLNS_CFG2` [3:0] |
+| `GPU_FIFO_AW` | 3 | 3 … 6 | GPU command FIFO of 2^`GPU_FIFO_AW` words (8 to 64); what a deeper FIFO buys is in [Choosing the features](#choosing-the-features). Software reads the depth in `BLNS_CFG2` [3:0] |
 | `GPU_RUNAHEAD_EN` | 0 | 0, 1 | GPU [run-ahead](gpu_commands.md#242-run-ahead): the engine draws from a copy of its command, so the decoder and the set-up go on with the next one (no gaps for the settings between commands); timing only, not reported in a register |
 | `GPU_REMAP_EN` | 1 | 0, 1 | GPU [palette remap](gpu_commands.md#17-palette-remap) (`SET_AUX` `REMAP_TABLE`, the `REMAP` fields of `EXEC_FILL`, `EXEC_COPY`, `EXEC_COPY_TRANSP`, `EXEC_EXPAND` and `SET_TEX`, triangles included); reported in `BLNS_CFG2` [8] |
 | `GPU_MPLANE_EN` | 1 | 0, 1 | GPU [mask plane](gpu_commands.md#18-mask-plane) on copies (`SET_AUX` `MASK_PLANE`, `EXEC_COPY` / `EXEC_COPY_TRANSP` `MPLANE`); reported in `BLNS_CFG2` [9] |
-| `CURSOR_EN` | 1 | 0, 1 | [hardware cursor](programming_model.md#44-hardware-cursor) in the backend (`CURSOR_CTRL`, `CURSOR_POS`, `CURSOR_ADDR`, `CURSOR_COL1`–`3`); independent of the GPU, settable in any build (with `light` too); reported in `BLNS_CFG` [18]. Without it the six registers read 0 and ignore writes |
+| `CURSOR_EN` | 1 | 0, 1 | [hardware cursor](programming_model.md#44-hardware-cursor) in the backend (`CURSOR_CTRL`, `CURSOR_POS`, `CURSOR_ADDR`, `CURSOR_COL1`–`3`); independent of the GPU (it can be added to `light`); reported in `BLNS_CFG` [18]. Without it the six registers read 0 and ignore writes |
 | `GPU_IMM_EN` | 1 | 0, 1 | GPU [immediate source](gpu_commands.md#19-immediate-source) (`SET_SRC` `IMM`: `EXEC_COPY`, `EXEC_COPY_TRANSP` and `EXEC_EXPAND` read their source from the words pushed after them); reported in `BLNS_CFG2` [10]. Without it `SET_SRC` `IMM` is refused (`ERR_CAUSE` 2) |
-| `GPU_LINE_EN` | 1 | 0, 1 | GPU [lines](gpu_commands.md#25-lines) (`EXEC_FILL` `LINE`, `SET_AUX` `LINE_PEN` / `LINE_PATTERN`: solid and dashed; anti-aliased with `GPU_BLEND_EN`); needs `GPU_XY_EN` (without it lines are absent); reported in `BLNS_CFG2` [11] |
-| `GPU_BILINEAR_EN` | 0 | 0, 1 | GPU [bilinear texture sampling](gpu_commands.md#27-bilinear-sampling) (`SET_AUX` `TEX_FILTER`: `EXEC_TEXSPAN`, `EXEC_TEXRECT`, textured triangles; a 2 × 2 tap cache and a multiply-accumulate stage); needs `GPU_XY_EN` (without it bilinear is absent). With `GPU_BLEND_EN` also the transparent border (anti-aliased image edges), RGB565A8 textures and keyed taps; without it opaque filtering with clamped or wrapped edges. In the `performance` and `ultra` personas, 0 by default ([area](synthesis_guide.md#13-feature-cost)); reported in `BLNS_CFG2` [12] |
+| `GPU_LINE_EN` | 1 | 0, 1 | GPU [lines](gpu_commands.md#25-lines) (`EXEC_FILL` `LINE`, `SET_AUX` `LINE_PEN` / `LINE_PATTERN`: solid and dashed; anti-aliased with `GPU_BLEND_EN`); needs `GPU_XY_EN`; reported in `BLNS_CFG2` [11] |
+| `GPU_BILINEAR_EN` | 0 | 0, 1 | GPU [bilinear texture sampling](gpu_commands.md#27-bilinear-sampling) (`SET_AUX` `TEX_FILTER`: `EXEC_TEXSPAN`, `EXEC_TEXRECT`, textured triangles; a 2 × 2 tap cache and a multiply-accumulate stage); needs `GPU_XY_EN`. With `GPU_BLEND_EN` also the transparent border (anti-aliased image edges), RGB565A8 textures and keyed taps; without it opaque filtering with clamped or wrapped edges. Set in the `performance` and `ultra` personas ([area](synthesis_guide.md#13-feature-cost)); reported in `BLNS_CFG2` [12] |
 
 A command or field of an absent GPU feature stops the GPU with `ERR` (`ERR_CAUSE` 2,
-absent feature; 1 is for undefined codes); a feature that needs another (triangles or
-lines or bilinear sampling without `GPU_XY_EN`, anti-aliased lines, RGB565A8 sources and a bilinear transparent border without `GPU_BLEND_EN`) is absent. Which parameter each command and field needs: the
-[command quick reference](gpu_commands.md#32-command-quick-reference).
+absent feature; 1 is for undefined codes). A feature whose prerequisite is not built is
+absent too: triangles, lines and bilinear sampling need `GPU_XY_EN`; anti-aliased lines,
+RGB565A8 sources and the bilinear transparent border need `GPU_BLEND_EN`. The
+[command quick reference](gpu_commands.md#32-command-quick-reference) lists the parameter
+each command and field needs.
 
 #### Choosing the features
 
-What each feature parameter lets the software do, in plain terms, and what the CPU must do
-instead when it is left out. Every feature is optional: leaving one out moves its work
-back to the CPU (or, for the LUT and the frame pointers, takes a display mode away); the
-software must then do that work itself. What each one costs in gates is in the
+Every feature is optional: leaving one out moves its work back to the CPU (or, for the
+LUT and the frame pointers, takes a display mode away). The gate cost of each is in the
 [feature cost](synthesis_guide.md#13-feature-cost) table.
 
 | Parameter | What it gives the software | Without it | Who needs it |
@@ -223,12 +207,12 @@ software must then do that work itself. What each one costs in gates is in the
 | `GPU_IMM_EN` | draw an image straight from the CPU's own memory (the pixels follow the command), with no copy into the VRAM first | images must first be copied into the VRAM, or drawn by the CPU | images and fonts kept in flash or CPU RAM, streaming content, small VRAM |
 | `CURSOR_EN` | a 32 × 32 mouse pointer drawn by the display itself: moving it is one register write, nothing in the picture is redrawn | the pointer is drawn into the picture, and the area under it saved and restored at every move | anything with a mouse or touch pointer; also a cheap overlay marker (crosshair) |
 | `GPU_BLEND_EN` | translucency at 16 bpp: see-through fills and images, smooth (anti-aliased) text and lines, fading layers, images with their own transparency (icons with soft edges, LVGL's RGB565A8 and ARGB8888 images), drawn exactly as LVGL draws them | edges are hard, translucency is done by the CPU (slow) or avoided | polished 16-bit user interfaces (LVGL with anti-aliased fonts and images), overlays |
-| `GPU_BILINEAR_EN` | rotated and scaled images that look smooth, with smooth edges (with `GPU_BLEND_EN`): LVGL's image rotations and zooms, close to LVGL's own result (its `TRANSFORM` approximation) | the GPU draws rotated and scaled images blocky (nearest texel), or the CPU draws them smooth (slow) | user interfaces with rotating or zooming images (gauges, dials, transitions), games with zoomed backgrounds; in `performance` and `ultra`, its area in the [feature cost](synthesis_guide.md#13-feature-cost) |
+| `GPU_BILINEAR_EN` | rotated and scaled images that look smooth, with smooth edges (with `GPU_BLEND_EN`): LVGL's image rotations and zooms, close to LVGL's own result (its `TRANSFORM` approximation) | the GPU draws rotated and scaled images blocky (nearest texel), or the CPU draws them smooth (slow) | user interfaces with rotating or zooming images (gauges, dials, transitions), games with zoomed backgrounds |
 | `GPU_RUNAHEAD_EN` | the engine prepares the next command while drawing the current one: many small commands run with fewer gaps | the same pictures, a little slower with many small commands | user interfaces made of many small elements; free to leave out when area matters |
 | `GPU_TRI_EN` | filled and textured triangles: polygons, simple 3D | polygons drawn by the CPU, row by row | 3D effects, vector graphics with filled shapes, games with polygons |
 | `GPU_FIFO_AW` | how many command words the CPU can queue ahead of the engine before it has to wait | at the minimum of 8 words, the CPU waits more often when it issues many commands in a burst; command lists avoid the wait in any build | software issuing long bursts of commands from the CPU; on an FPGA a deep FIFO costs almost nothing |
 
-How to pick, in practice:
+How to pick:
 
 1. Start from the [persona](#21-personas) closest to what the software must draw, then add
    or remove single features.
@@ -244,7 +228,7 @@ How to pick, in practice:
 7. **Area first?** Leave out `GPU_RUNAHEAD_EN` and keep the FIFO at 8 words: both change
    speed, never what can be drawn.
 
-Software never has to guess: it reads the features present from `BLNS_CFG` and
+Software reads the features present from `BLNS_CFG` and
 `BLNS_CFG2` (see the [programming model](programming_model.md#1-identification)). The
 driver library returns `BLNS_ERR_ABSENT` for a feature not built, with nothing sent, so the
 application or a graphics library can fall back to drawing with the CPU; the LVGL draw
@@ -255,7 +239,7 @@ unit does so by itself ([driver guide](driver_guide.md), [LVGL guide](lvgl_guide
 | Parameter | Default | Range | Meaning |
 |---|---|---|---|
 | `VRAM_WORDS` | 38400 | 1 … 2²⁴ | VRAM depth in 32-bit words (38400 = 320 × 240 at 16 bpp) |
-| `VRAM_AW` | derived | — | VRAM word-address width, ⌈log2(`VRAM_WORDS`)⌉ (at least 1): leave at its default |
+| `VRAM_AW` | derived | — | VRAM word-address width, ⌈log2(`VRAM_WORDS`)⌉ (at least 1): leave at its default. Pixel addresses are `VRAM_AW + 5` bits wide (32 pixels per word at 1 bpp) |
 | `VRAM_RD_LAT` | 1 | 1 … 3 | the VRAM macro's read latency in cycles: 1 for a plain synchronous RAM, 2 or 3 for a macro with output registers (an FPGA block RAM with its output register); every VRAM read takes that long (see [VRAM macro](memory_and_ahb.md#3-vram-macro)) |
 | `VRAM_RD_REG_EN` | 0 | 0, 1 | register the VRAM read data: every VRAM read takes one cycle more, for a macro too slow for the read path, except the window's, which registers its read data either way (see [VRAM macro](memory_and_ahb.md#3-vram-macro)) |
 | `DIM_W` | 10 | 4 … 16 | width of the width/height fields: display windows up to 2^DIM_W − 1 pixels, GPU rectangles up to 2^min(DIM_W, 14) − 1 |
@@ -270,9 +254,9 @@ unit does so by itself ([driver guide](driver_guide.md), [LVGL guide](lvgl_guide
 | `ASYNC_RST_EN` | 1 | 0, 1 | 1 asynchronous active-low reset, 0 synchronous reset |
 
 Illegal values stop elaboration: simulators print a `$fatal` message naming the
-parameter; synthesis and FPGA tools, which skip that check, fail on the missing module
-`belenos_illegal_parameter_value` (the same checks, `PARAM_ERR` in `belenos.v`). Pixel addresses are `VRAM_AW + 5` bits
-wide (32 pixels per word at 1 bpp). Software reads back what it can act on from
+parameter; synthesis and FPGA tools, which skip `$fatal`, fail on the missing module
+`belenos_illegal_parameter_value`. The checks are the `PARAM_ERR` block of `belenos.v`.
+Software reads back what it can act on from
 `BLNS_CFG`, `BLNS_CFG2`, `VRAM_WORDS` and, with the DPI driver, `DPI_CAPS` (see the
 [programming model](programming_model.md#1-identification)): the memory, frame, LUT,
 display-driver, cursor and GPU options, `DIM_W` and `PRIV_CHECK_EN`. Options that change only
@@ -281,12 +265,11 @@ timing (`GPU_RUNAHEAD_EN`, `VRAM_RD_LAT`, `VRAM_RD_REG_EN`) or the integration
 
 Elaboration rules of the `DPI_*` parameters:
 
-- they build something only with `DIF_TYPE` 4 or 5 (`DPI_DDC_EN`, `DPI_ISLAND_EN` and
+- they have an effect only with `DIF_TYPE` 4 or 5 (`DPI_DDC_EN`, `DPI_ISLAND_EN` and
   `DPI_AUDIO_EN` only with 5), but their ranges are checked in **every** build: keep
   `DPI_LB_AW` in 9 … 12, `DPI_SCALER` in 0 … 2 and the flags at 0 or 1 even in a DBI build;
 - `DPI_AUDIO_EN = 1` needs `DIF_TYPE = 5` **and** `DPI_ISLAND_EN = 1`: any other
-  combination fails elaboration;
-- `DPI_CAPS` reads them back.
+  combination fails elaboration.
 
 ---
 
@@ -302,7 +285,9 @@ belenos                      top: parameters, built-in display driver selection
 │   ├── blns_vram_arb        VRAM arbiter
 │   ├── blns_gpu             GPU (blns_gpu_fifo, blns_gpu_list, blns_gpu_dec, blns_gpu_setup with
 │   │                        blns_gpu_tri_setup, blns_gpu_px with blns_gpu_px_a (stage A,
-│   │                        blns_gpu_walk) and blns_gpu_px_fw (stages F and W, VRAM port))
+│   │                        blns_gpu_walk) and blns_gpu_px_fw (stages F and W, VRAM port;
+│   │                        blns_gpu_px_tc, bilinear tap cache; blns_gpu_px_l, bilinear
+│   │                        stage L))
 │   ├── blns_backend         refresh fetch, colour, cursor, pixel stream
 │   │   └── blns_bk_fetch, blns_bk_fifo, blns_bk_color, blns_bk_hwcol, blns_bk_cursor
 │   └── blns_lut             LUT window and arbiter
@@ -322,12 +307,12 @@ belenos                      top: parameters, built-in display driver selection
                              DPI_AUDIO_EN = 1, audio and blns_hdmi_i2s)
 ```
 
-Every flop is an arv_primitives cell (`arv_ipdff`; `arv_ipdff_sinit` and the two-flop
-`arv_synchronizer` in the display drivers) from
-[arv_primitives](https://github.com/Arvern-Silicon/arvern-ips/tree/main/arv_primitives).
+Every flop is a cell of
+[arv_primitives](https://github.com/Arvern-Silicon/arvern-ips/tree/main/arv_primitives):
+`arv_ipdff`, and in the display drivers the two-flop `arv_synchronizer`.
 `rtl/verilog/filelist.f` includes its file list as
 `../../../arvern-ips/arv_primitives/rtl/verilog/filelist.f`: check arvern-ips out next to
-arvern-belenos. With FuseSoC, `belenos.core` depends on `arvern:ips:arv_primitives:1.0`
+arvern-belenos. With FuseSoC, `belenos.core` depends on `arvern:ips:arv_primitives:1.0.0`
 instead.
 
 ---
@@ -338,14 +323,15 @@ instead.
 2. Size the VRAM: one frame of W × H pixels at `bpp` bits needs ⌈W·H·bpp / 32⌉ words,
    times the number of frames you keep. Set `VRAM_WORDS` (`VRAM_AW` follows), and attach
    a single-port 32-bit synchronous RAM with byte enables ([VRAM macro](memory_and_ahb.md#3-vram-macro)).
-3. With `LUT_EN = 1`, attach a 512 × 24 synchronous RAM ([LUT macro](memory_and_ahb.md#5-lut-macro)).
+3. With `LUT_EN = 1`, attach a 512 × 24 synchronous RAM (256 × 24 is enough with
+   `LUT_BANKS = 1`) ([LUT macro](memory_and_ahb.md#5-lut-macro)).
 4. Map the **register port** (4 KB) and the **VRAM window** (`4 · 2^VRAM_AW` bytes) as
    two AHB-Lite subordinates.
 5. Connect `irq_o` to a platform interrupt or a PLIC source, `dbg_stoptime_i` to the
    core's debug stop-time signal (or 0), and the panel pins for your `DIF_TYPE`; tie the
    unused inputs as in [Tie-offs](#55-tie-offs).
-6. With `DIF_TYPE` 4 or 5 (DPI, HDMI): attach `NB` line-buffer RAMs sized for the widest
-   source line ([DPI line-buffer macro](memory_and_ahb.md#6-dpi-line-buffer-macro)), wire `dpi_clk_d0_o` /
+6. With `DIF_TYPE` 4 or 5 (DPI, HDMI): attach two line-buffer RAMs (three with
+   `DPI_SCALER = 2`; dual-clock with `DPI_PCLK_SEP = 1`) sized for the widest source line ([DPI line-buffer macro](memory_and_ahb.md#6-dpi-line-buffer-macro)), wire `dpi_clk_d0_o` /
    `dpi_clk_d1_o` to a DDR output cell ([DPI clock output](#53-dpi-clock-output)), with
    `DIF_TYPE = 5` a 10:1 serialiser per TMDS channel and the clock channel
    ([TMDS serialiser](#54-tmds-serialiser)), and with `DPI_PCLK_SEP = 1` the pixel clock
@@ -363,7 +349,7 @@ instead.
 
 ## 5. Ports and tie-offs
 
-The ports by group, the display pins of the DPI and HDMI builds and how to wire them, what to tie off, and the display interface of each build. The bus ports and the macro ports are described in [memory_and_ahb.md](memory_and_ahb.md).
+The bus ports and the macro ports are described in [memory_and_ahb.md](memory_and_ahb.md).
 
 ### 5.1 Port summary
 
@@ -384,7 +370,7 @@ The ports by group, the display pins of the DPI and HDMI builds and how to wire 
 | BDI | `bdi_*` | used with `DIF_TYPE = 0`, see [the display interface](display_interface.md#2-the-belenos-display-interface-bdi) |
 
 `r_hsmode_i` and `v_hsmode_i` are the aRVern supervisor-mode sideband; Belenos does not
-use them (the privilege check needs `hprot[1]` only), they exist so that the ports
+use them (the privilege check needs `hprot[1]` only); they exist so that the ports
 connect like every other aRVern subordinate. The outputs of an absent driver or PHY are
 driven inactive (chip selects and strobes high, SCK low); what to tie the unused inputs
 to is in [Tie-offs](#55-tie-offs).
@@ -403,7 +389,7 @@ to is in [Tie-offs](#55-tie-offs).
 | `panel_detect_i` | in | 1 | panel or monitor present (a hot-plug detect, a connector sense pin); asynchronous; tie 1 when the board has none. `DIF_STATUS.PRESENT` resets to 0 and follows the pin once it has been stable for 2^16 `hclk_i` cycles, counted only while the clock runs (with clock gating, only while `hclk_en_o` keeps it running): with the pin tied 1, `PRESENT` rises (with a `DETECT` event) that long after reset ([panel detection](programming_model.md#108-panel-detection)) |
 | `ddc_scl_i`, `ddc_sda_i` | in | 1 | DDC clock and data line levels ([DDC](programming_model.md#114-ddc)); asynchronous; tie 1 when unused |
 | `ddc_scl_pd_o`, `ddc_sda_pd_o` | out | 1 | DDC pull-downs: 1 drives the line low, 0 releases it (the output enable of an open-drain pad whose data is 0) |
-| `i2s_bclk_i`, `i2s_lrck_i`, `i2s_sd_i` | in | 1 | [HDMI audio](programming_model.md#113-hdmi-audio) input, I2S with Belenos the clock slave; asynchronous; tie 0 when unused |
+| `i2s_bclk_i`, `i2s_lrck_i`, `i2s_sd_i` | in | 1 | [HDMI audio](programming_model.md#113-hdmi-audio) input, I2S with Belenos as the clock target; asynchronous; tie 0 when unused |
 | `dpi_lb_we_o` | out | `NB` | line-buffer write enables (active high), one per bank; `NB` = 3 with `DPI_SCALER = 2`, else 2 |
 | `dpi_lb_waddr_o` | out | `DPI_LB_AW` | write address, shared by the banks |
 | `dpi_lb_wdata_o` | out | 24 | write data (RGB888), shared |
@@ -414,7 +400,7 @@ to is in [Tie-offs](#55-tie-offs).
 `lcd_on_o` and `lcd_reset_n_o` follow `DIF_CFG.LCD_ON` and `LCD_RESET`, as with the DBI
 driver (panel power or backlight, panel reset).
 
-For the output timing budget: `dpi_de_o`, `dpi_hs_o`, `dpi_vs_o`, `dpi_rgb_o` and the
+Output timing: `dpi_de_o`, `dpi_hs_o`, `dpi_vs_o`, `dpi_rgb_o` and the
 clock halves are registers of the pixel-clock domain. `dpi_lb_raddr_o` (a clamp, a
 compare and a multiplexer after the scan counters), `dpi_lb_we_o` (from the stream's
 handshake) and, with `DPI_ISLAND_EN = 1`, `tmds_o` (the TERC4 / guard-band multiplexer
@@ -439,13 +425,13 @@ With `DIF_TYPE = 5` the [HDMI](programming_model.md#11-hdmi) driver's TMDS symbo
 
 - **Timing.** The symbols leave the encoder registers of the pixel-clock domain, two
   clocks after the DPI pins, through a multiplexer (TERC4, guard bands, control
-  symbols) when `DPI_ISLAND_EN = 1`, directly from them when it is 0: budget `tmds_o` as
-  logic after registers in an HDMI-mode build. One symbol leaves per pixel-domain clock: the serialiser's parallel clock is
+  symbols) when `DPI_ISLAND_EN = 1`, directly when it is 0
+  ([output timing](#52-dpi-and-hdmi-ports)). One symbol leaves per pixel-domain clock: the serialiser's parallel clock is
   the pixel-domain clock and its bit clock ten times faster (five with a DDR
   serialiser). With `CLK_DIV` above 0 each pixel is sent `CLK_DIV + 1` times, so the
-  sink sees a pixel clock of the pixel-domain clock and every horizontal timing value
+  sink sees the pixel-domain clock as its pixel clock, and every horizontal timing value
   multiplied by `CLK_DIV + 1`; standard modes use `CLK_DIV = 0`.
-- The TMDS clock channel is the pixel clock itself: a serialiser lane sending the
+- **Clock channel.** The TMDS clock channel is the pixel clock itself: a serialiser lane sending the
   constant pattern `0b1111100000`.
 
 ### 5.5 Tie-offs
@@ -472,7 +458,7 @@ Outside the display drivers: `lut_dout_i` ties to 0 with `LUT_EN = 0`, and
 
 With `DIF_TYPE = 0` and no driver attached, tie `bdi_reg_ready_i = 1`,
 `bdi_reg_rdata_i = 0`, `bdi_px_ready_i = 1` and the other BDI inputs to 0 (a read of the driver's register window
-then answers 0). With a built-in driver
+then returns 0). With a built-in driver
 the `bdi_*` inputs are ignored and the `bdi_*` outputs still carry the internal pixel
 stream (for observation only); with `DIF_TYPE = 0` the panel-control outputs are
 constants (`lcd_on_o = 0`, `lcd_reset_n_o = 1`).
@@ -488,9 +474,7 @@ constants (`lcd_on_o = 0`, `lcd_reset_n_o = 1`).
 | 4 `DPI` | DPI | `dpi_*`, line-buffer macros | as above |
 | 5 `HDMI` | DPI and TMDS encoder | `tmds_o`, `dpi_*`, line-buffer macros | as above |
 
-`lcd_reset_n_o` and `lcd_on_o` serve every built-in driver, `lcd_te_i` the DBI driver.
-The outputs of an absent driver are inactive, its inputs unused (what to tie them to:
-[Tie-offs](#55-tie-offs)). The BDI contract is described in
+The BDI contract is described in
 [display_interface.md](display_interface.md), the built-in drivers in the
 [programming model](programming_model.md#9-the-built-in-dbi-driver).
 
@@ -516,18 +500,18 @@ The outputs of an absent driver are inactive, its inputs unused (what to tie the
 - the VRAM window's read ahead is wanted or in flight, or a window write is posted;
 - a VRAM read is in flight, whichever block made it: from the access until its data
   returns (`VRAM_RD_LAT` cycles, one more with `VRAM_RD_REG_EN`);
-- the GPU is busy, or the display driver reports busy (this
-  includes an armed TE interrupt, so TE edges are seen; the DPI driver from `DPI_EN`
-  until the pixel domain has stopped, one cycle more, and while an event from the
-  pixel domain is still to be recorded, so an event of the stop edge sets its flag);
+- the GPU is busy, or the display driver reports busy. The DBI driver stays busy while a
+  TE interrupt is armed, so TE edges are seen. The DPI driver is busy from `DPI_EN` until
+  one cycle after the pixel domain has stopped, and while an event from the pixel domain
+  is still to be recorded, so an event of the stop edge sets its flag;
 - `bdi_refresh_active_i` was high in the previous cycle (it is seen through a flop):
   during a frame, and for one cycle after it ends, the edge that records the end of the
-  frame (`REFR_DONE`, `FRAME_CNT`). The request is not woken combinationally by
-  `bdi_refresh_active_i`: an exported BDI driver raises `bdi_busy_i` before it raises
-  `bdi_refresh_active_i`, and keeps it high while it needs the clock
+  frame (`REFR_DONE`, `FRAME_CNT`). `bdi_refresh_active_i` does not raise
+  the request combinationally: a BDI driver of your own must raise `bdi_busy_i` before it
+  raises `bdi_refresh_active_i`, and keep it high while it needs the clock
   ([interrupt and busy](display_interface.md#25-interrupt-and-busy)).
 
-Belenos raises none of these terms because of the reset. **Rule:** with
+The reset itself raises none of these terms. With
 `ASYNC_RST_EN = 0` (synchronous reset) the clock-gate enable **must** be
 `hclk_en_o | reset asserted` (as the bench's ICG model does, `hclk_en_o | ~hresetn_i`):
 otherwise Belenos may see no clock edge while the reset is asserted, and is not reset.
@@ -536,14 +520,14 @@ clocked.
 
 The VRAM and LUT macros may sit on the gated `hclk_i` or on the free-running clock: while
 the request is low no requester accesses them, so their enables stay inactive, and no
-read is waiting for its data (a macro on the free-running clock does not hold it). The line
+read is waiting for its data, so a macro on the free-running clock need not hold its read
+data while `hclk_i` is gated. The line
 buffers' write ports are on `hclk_i` (gated with it), their read ports on the
 pixel-domain clock.
 
 With the refresh timer stopped and nothing pending, Belenos needs no clock between bus
-accesses. The transfer term is combinational from `hsel` and `htrans`: the fabric's
-address decode is on the clock-gate enable path, and timing closure of the ICG enable
-must include it.
+accesses. The fabric's address decode is on the clock-gate enable path
+([Timing constraints](#7-timing-constraints)).
 
 ### 6.2 Separate pixel clock
 
@@ -567,13 +551,13 @@ The staged configuration crosses through a request/acknowledge handshake (the st
 registers are not written while the pixel domain may take them), the events
 (frame start, lines, flags, image done) as toggles, the frame size and `LINE` / `VBLANK`
 as snapshots announced by a toggle. Image done tells the BDI side that the panel scan
-needs no later line of the frame, which then takes the rest of the frame and drops it;
-it comes at or before the frame start it belongs to, on its own synchroniser bit, so the
+needs no later line of the frame; the BDI side then takes the rest of the frame and
+drops it. Image done comes at or before the frame start it belongs to, on its own synchroniser bit, so the
 BDI side decides a frame start one `hclk_i` cycle after it sees it. The same mechanism
 runs with `DPI_PCLK_SEP = 0`, without the synchronisers. Register effects and flags
 reach the other side a few clocks of both domains later. The events and snapshots
 assume a panel line (`H_ACT` + horizontal blanking pixels, times `CLK_DIV + 1` pixel
-clocks) lasts more than 4 `hclk_i` periods, which every real mode does by far.
+clocks) lasts more than 4 `hclk_i` periods, which every standard mode does.
 
 - `CLK_DIV` divides `dpi_pclk_i`: a pixel clock synthesised at the exact rate with
   `CLK_DIV = 0` is the usual use.
@@ -583,20 +567,17 @@ clocks) lasts more than 4 `hclk_i` periods, which every real mode does by far.
   driver running or stopped: the pixel side restarts the panel timing with the frame
   size and the settings of the register side, which sends them again as the pixel side
   starts. The register side sees every such reset, however short: `dpi_presetn_i` clears
-  a reset detector on `hclk_i` (`blns_dpi_cdc` `u_prst_sync`, `u_prst_q`, released three
-  `hclk_i` edges after the reset), and until then the pixel domain counts as stopped, so
+  a reset detector on `hclk_i` (released three `hclk_i` edges after the reset), and until then the pixel domain counts as stopped, so
   the frame size is sent again and the staged registers and the AVI fields are locked
   for the restart as for any start. With `ASYNC_RST_EN = 0` the detector samples the
   reset on `hclk_i`: hold `dpi_presetn_i` asserted for at least 3 `hclk_i` periods.
-  The restart itself shows: the panel frame in progress is cut, the scan
+  The restart itself is visible: the panel frame in progress is cut, the scan
   restarts at the first line of the vertical blanking, the frame-start, line and
   `VBLANK` events of the restart may come early or twice, `UNDERFLOW` is usually raised
   once, and `UPDATE` may read 0 although an update was pending (it is then taken at the
   restart). A staging write in the `hclk_i` cycle in which the reset asserts may be taken
   in part (the lock starts asynchronously with the reset).
   Software that does not want these events resets the pixel domain with `DPI_EN` = 0.
-- With `DPI_PCLK_SEP = 0` the pixel domain is `hclk_i` and none of the crossing logic
-  is built.
 
 The HDMI registers add these crossings:
 
@@ -609,7 +590,7 @@ The HDMI registers add these crossings:
 - The fields of `DPI_HDMI` ([22:4]) cross without a synchroniser into a pixel-domain
   copy, taken at a frame start that takes an `UPDATE` (the registers do not change while
   it is pending), at the start of the timing (`DPI_EN` set: they do not change from the
-  `DPI_EN` write until the driver runs, as the staged registers), and when `AVI` rises
+  `DPI_EN` write until the driver runs, like the staged registers), and when `AVI` rises
   there (they are written with it clear, not within a few clocks of an `AVI` change: see
   [HDMI mode](programming_model.md#112-hdmi-mode)).
   `DPI_PKT0`–`DPI_PKT7` cross without a synchroniser and are read while `GP` is set
@@ -617,12 +598,14 @@ The HDMI registers add these crossings:
   `GP` is set, and software waits for a frame start after clearing it). `DPI_AUD` crosses without a synchroniser and is
   read while `AUD` is set in the pixel domain and in the clock after it clears; its
   writes are ignored while `AUD` is set and until that copy of `AUD` has come back clear
-  (see [HDMI audio](programming_model.md#113-hdmi-audio)). In the SoC timing constraints, give the paths from these
-  registers (`u_hdmi_fld`, `u_aud_cfg`, `u_pkt0`, `u_pkt`) into the pixel domain a
-  `set_max_delay -datapath_only` of one pixel-clock period; the same for the `CTS`
-  value (`cts_p`) into `u_cts_h`. The synchroniser inputs need the usual synchroniser constraint.
+  (see [HDMI audio](programming_model.md#113-hdmi-audio)).
 - `i2s_bclk_i`, `i2s_lrck_i` and `i2s_sd_i` are asynchronous inputs, each through a
   two-flop synchroniser in the pixel domain.
+
+The paths from these registers (`u_hdmi_fld`, `u_aud_cfg`, `u_pkt0`, `u_pkt`) into the
+pixel domain, and the `CTS` value (`cts_p`) into `u_cts_h`, need a data-path-only maximum
+delay of one pixel-clock period; the synchroniser inputs need the usual synchroniser
+constraint.
 
 Every synchroniser and snapshot of these crossings is in one module, `blns_dpi_cdc`; its
 header lists them, and the unsynchronised data that cross under a handshake or an
@@ -630,7 +613,7 @@ enable. `rtl/constraints/belenos_dpi.sdc` (Vivado, Gowin) and
 `rtl/constraints/belenos_dpi_dc.sdc` (Design Compiler, PrimeTime; the Belenos synthesis
 flow sources it) apply these constraints, and those of the other unsynchronised
 crossings (the staged configuration, the frame-size snapshot, the line-buffer tags,
-`LINE` / `VBLANK`), to a belenos instance: source the one of your tool after the clock
+`LINE` / `VBLANK`), to a belenos instance: source the one for your tool after the clock
 definitions. Do not cut `hclk_i` and `dpi_pclk_i` apart with asynchronous clock groups
 instead; that leaves these paths unconstrained.
 
@@ -638,7 +621,7 @@ instead; that leaves these paths unconstrained.
 
 ## 7. Timing constraints
 
-What the SoC's constraints need for a belenos instance. The repository's synthesis
+The SoC's constraints need the following for a Belenos instance. The repository's synthesis
 constraints (`synthesis/synopsys/constraints.tcl`, `constraints_ports.tcl`,
 `constraints_dpi.tcl`) apply the same rules to Belenos on its own and can serve as an
 example.
@@ -648,11 +631,12 @@ example.
 - **Asynchronous inputs.** `lcd_d_i`, `lcd_te_i`, `panel_detect_i`, `ddc_scl_i`,
   `ddc_sda_i`, `i2s_bclk_i`, `i2s_lrck_i` and `i2s_sd_i` each enter through an
   `arv_synchronizer`: give them a false path from the port to the synchroniser's first
-  stage, and the tool's usual synchroniser constraint, except `lcd_d_i[7:0]`: the 8080
-  read data is sampled at the edge that raises `RD`, so its pad-to-first-stage route is
-  part of the read round trip (t_IO in the [8080 PHY](programming_model.md#97-8080-phy)
-  read rule): give it a maximum delay of one `hclk_i` period to the first stage of
-  `blns_dbi_8080`'s `u_d_sync` instead. `spi_miso_i` has no load.
+  stage, and the tool's usual synchroniser constraint. `lcd_d_i[7:0]` is the exception.
+  The 8080 read data is sampled at the edge that raises `RD`, so its pad-to-first-stage
+  route is part of the read round trip (t_IO in the
+  [8080 PHY](programming_model.md#97-8080-phy) read rule): give it a maximum delay of one
+  `hclk_i` period to the first stage of `blns_dbi_8080`'s `u_d_sync`. `spi_miso_i` is
+  not read by the SPI PHY (no constraint needed).
 - **Reset.** With `ASYNC_RST_EN = 1`, `hresetn_i` (and `dpi_presetn_i`) drive the flops'
   asynchronous clears. The assertion is asynchronous; the release comes from the SoC's
   reset synchroniser, one per clock domain, and its recovery and removal checks are timed
@@ -660,8 +644,7 @@ example.
   false-paths the ports only because Belenos is the top there). The exception is the
   pixel-reset detector of `DPI_PCLK_SEP = 1` (`blns_dpi_cdc` `u_prst_sync` and
   `u_prst_q`): three `hclk_i` flops cleared by `dpi_presetn_i`, a reset synchroniser
-  whose release is asynchronous to `hclk_i` by design (the first stage resolves it, the
-  other two hold 0 then): give `dpi_presetn_i` a false path to their clear pins. With
+  whose release is asynchronous to `hclk_i` by design: give `dpi_presetn_i` a false path to their clear pins. With
   `ASYNC_RST_EN = 0` they are synchronous data inputs: time `hresetn_i` against `hclk_i`
   and `dpi_presetn_i` against `dpi_pclk_i` (a false path would leave those paths
   unconstrained), and keep each clock running while its reset is asserted
@@ -677,10 +660,7 @@ example.
   synchroniser ([separate pixel clock](#62-separate-pixel-clock)). Without it these crossings
   are silently unconstrained: check that the tool applied every exception
   (`report_timing_requirements -ignored` in Design Compiler, `report_exceptions -ignored`
-  in PrimeTime; `belenos_dpi_dc.sdc` itself reports an empty cell list as an error). The line-buffer RAMs are dual-clock.
-  The repository's Design Compiler flow (TSMC 130 nm, slow corner) meets a 9 ns `hclk_i`
-  with the DPI driver on it (`DPI_PCLK_SEP = 0`), and a 6.734 ns `dpi_pclk_i` (148.5 MHz,
-  1080p60) with `DPI_PCLK_SEP = 1`, HDMI audio included.
+  in PrimeTime; `belenos_dpi_dc.sdc` itself reports an empty cell list as an error).
 - **BDI ports** (`DIF_TYPE = 0`). The driver drives the `bdi_*` inputs from flops
   ([writing your own driver](display_interface.md#26-writing-your-own-driver)). Some reach
   Belenos outputs in the same cycle: `bdi_reg_ready_i` and `bdi_reg_rdata_i` reach
@@ -691,8 +671,7 @@ example.
   these paths with the driver's logic: they share the cycle with the fabric's HREADY
   and HRDATA muxes and the ICG enable.
 - **Outputs.** The panel outputs are registers, except the outputs listed in
-  [DPI and HDMI ports](#52-dpi-and-hdmi-ports) as logic after registers (`dpi_lb_raddr_o`,
-  `dpi_lb_we_o`, and `tmds_o` in HDMI mode). The macro ports are internal paths of `hclk_i` through the
+  [DPI and HDMI ports](#52-dpi-and-hdmi-ports) as logic after registers. The macro ports are internal paths of `hclk_i` through the
   macro ([VRAM macro](memory_and_ahb.md#3-vram-macro)).
 
 ---
@@ -717,20 +696,20 @@ HSYNC and VSYNC high (inactive, active low), colour 0.
 ([interrupts](programming_model.md#6-interrupts)). Connect it to a platform interrupt
 of the core (an aRVern `irq_platform_i` line, visible in `mip[16+n]`) or to a PLIC source.
 It stays high until software clears the flag, so a level-triggered PLIC gateway is the
-right match. On a direct platform-interrupt line the handler's order of clears matters:
-[interrupts](programming_model.md#6-interrupts).
+right match. On a direct platform-interrupt line the handler's order of clears matters
+(same section).
 
 ---
 
 ## 10. Debugger accesses and debug freeze
 
 **Debugger accesses.** A debugger access (the aRVern Debug Module's system-bus accesses)
-behaves exactly as the hart's: Belenos does not tell bus managers apart.
+behaves exactly like the hart's: Belenos does not tell bus managers apart.
 
 **Debug freeze.** Connect `dbg_stoptime_i` to the core's "stop time" signal (`dcsr.stoptime`
-while the hart is in Debug Mode). Combined with `DBG_CTRL` it freezes Belenos activity while
-the hart is halted; the input is registered, so the freeze takes effect one cycle after
-`dbg_stoptime_i` rises and ends one cycle after it falls. Tie it to 0 without a debugger.
+while the hart is in Debug Mode). Combined with `DBG_CTRL` it freezes Belenos while
+the hart is halted. The input is registered: the freeze starts one cycle after
+`dbg_stoptime_i` rises and ends one cycle after it falls.
 What each `DBG_CTRL` bit freezes: [debug freeze](programming_model.md#7-debug-freeze).
 
 ---

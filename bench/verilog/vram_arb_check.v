@@ -36,7 +36,12 @@
 //                        - the refresh slot (pixel and cursor reads on one
 //                          requester): a request not granted is held with
 //                          its address and tag while the backend may request
-//                          (it drops only as a frame ends).
+//                          (it drops only as a frame ends);
+//                        - the GPU port: one read in flight (no GPU read
+//                          granted while an earlier one has not returned its
+//                          data; a read may be granted in the cycle the
+//                          previous one returns), the contract the tap-cache
+//                          proof assumes.
 //                      A violation prints an ERROR line (the first VAC_SHOW
 //                      ones) and counts in the bench's error count.
 //                      vram_arb_check_report prints the accesses checked.
@@ -89,6 +94,7 @@ reg            [1:0] vac_gi;            // the requester granted
 reg            [3:0] vac_exp;           // the grant expected
 reg                  vac_urg_bk;
 reg                  vac_aged;
+reg                  vac_gpu_fly;       // a GPU read granted and not yet returned
 
 initial begin
    vac_n      = 0;
@@ -195,6 +201,15 @@ always @(posedge hclk)
      if (|vac_gnt) begin
         if (vram_addr !== vac_addr[vac_gi*VRAM_AW +: VRAM_AW])
            vac_fail("macro address", vac_gi, vac_addr[vac_gi*VRAM_AW +: VRAM_AW], vac_addr[vac_gi*VRAM_AW +: VRAM_AW], vram_addr);
+        // The GPU port's one read in flight (the read returning at this edge
+        // was retired above)
+        if ((vac_gi == VRQ_GPU) && (vac_we[VRQ_GPU] !== 1'b1)) begin
+           vac_gpu_fly = 1'b0;
+           for (vac_k = 0; vac_k < 8; vac_k = vac_k + 1)
+              if (vac_v[vac_k] && (vac_id[vac_k] == VRQ_GPU)) vac_gpu_fly = 1'b1;
+           if (vac_gpu_fly)
+              vac_fail("GPU read granted with an earlier GPU read in flight", VRQ_GPU, vram_addr, 32'h0, 32'h1);
+        end
         if (vac_we[vac_gi] === 1'b1) begin
            vac_wr[vac_gi] = vac_wr[vac_gi] + 1;
            if (vac_be[vac_gi*4 +: 4] === 4'h0)

@@ -121,7 +121,7 @@ localparam [31:0] DPI_CAPS      = 32'h1FC;
 localparam [31:0] LUT_BASE      = 32'h800;
 
 // Field values
-localparam [31:0] BLNS_VERSION_EXP = 32'h0001_0000;
+localparam [31:0] BLNS_VERSION_EXP = 32'h0100_0000;
 // BLNS_CFG: [4:0] VRAM_AW, [5] LUT, [6] LUT2, [8:7] FRAME_NR - 1, [12:9]
 // DIM_W - 1, [15:13] DIF_TYPE, [16] PRIV_CHECK, [17] GPU, [18] CURSOR
 localparam [31:0] BLNS_CFG_EXP  = (VRAM_AW & 32'h1F)                                  |

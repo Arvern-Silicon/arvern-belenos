@@ -82,7 +82,7 @@ ignored. Tie the inputs off in any build that leaves them unconnected
 
 ### 2.2 Clock and reset
 
-Every BDI signal is synchronous to `hclk_i` and reset by `hresetn_i`, as the rest of the
+Every BDI signal is synchronous to `hclk_i` and reset by `hresetn_i`, like the rest of the
 core: the stream runs at up to one pixel per `hclk_i` cycle, and a driver whose panel
 needs another clock crosses into it on its own side (a FIFO, as the built-in DPI
 driver's line buffers do).
@@ -107,11 +107,11 @@ it.
    `DISP_CFG` (orientation, pixel doubling), `DISP_SIZE`, `REFR_PITCH`, the hardware
    palette, `LUT_CFG` (`SW_LUT_EN`, `REFR_BANK`) and `LUT_ROT`.
 3. The first pixel is offered within `DIM_W` + 4 cycles plus the VRAM read latency
-   (`VRAM_RD_LAT` + `VRAM_RD_REG_EN`: 15 cycles by default), 2 more when the
+   (`VRAM_RD_LAT` + `VRAM_RD_REG_EN`), 15 cycles by default, and 2 cycles later when the
    [hardware cursor](programming_model.md#44-hardware-cursor) covers it. A pixel transfers in each cycle with
    `valid & ready`; while `ready` is low the pixel and `last` are held. With `ready` high
-   and no VRAM contention the stream has no bubble: one pixel per cycle (a register-port
-   LUT access in indexed modes takes one cycle of it after waiting 4: see the
+   and no VRAM contention the stream has no bubble: one pixel per cycle (in indexed modes, a
+   register-port LUT access waits 4 cycles, then takes one cycle of the stream: see the
    [LUT macro](memory_and_ahb.md#5-lut-macro)).
 4. Exactly `width × height` pixels of the sampled `DISP_SIZE` are offered (a 0 counts as
    1), in the scan order of `DISP_CFG`; the last one has `bdi_px_last_o = 1`. The
@@ -190,9 +190,9 @@ it; with `LUT_EN = 0`, `bdi_px_data_o` is the hardware colour of the backend's F
 decoded after its flops in the same cycle (a few gate levels more than with the LUT,
 where it comes from the output queue).
 
-It is connected to a `DIF_TYPE = 0` build. There every built-in panel pin is inactive:
+Your driver connects to a `DIF_TYPE = 0` build. There every built-in panel pin is inactive:
 `lcd_on_o` is constant 0 and `lcd_reset_n_o` constant 1, so a driver that powers or
-resets its panel drives its own pins from its registers. Unused inputs tie off as:
+resets its panel drives its own pins from its registers. Tie unused inputs off as follows:
 `bdi_reg_ready_i = 1`, `bdi_reg_rdata_i = 0`, `bdi_px_ready_i = 1`, the others 0
 ([display interface selection](integration_guide.md#56-display-interface-selection)).
 

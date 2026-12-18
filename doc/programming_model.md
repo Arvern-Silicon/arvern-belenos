@@ -4,7 +4,7 @@
 
 # Belenos programming model (registers)
 
-*The register-level programming model of the Belenos graphic controller, for firmware
+*The register-level programming model of the Belenos graphics controller, for firmware
 developers: identification, pixel formats, frame buffers, refresh, colour, the hardware
 cursor, the VRAM window, interrupts, debug freeze and the built-in display drivers (DBI, DPI, HDMI). The
 register map and its access rules are in [register_map.md](register_map.md), the GPU in
@@ -18,6 +18,7 @@ register map and its access rules are in [register_map.md](register_map.md), the
 
 1. [Identification](#1-identification)
 2. [Pixels and the frame buffer](#2-pixels-and-the-frame-buffer)
+    - [How a frame buffer works](#how-a-frame-buffer-works)
     - [2.1 Pixel formats and packing](#21-pixel-formats-and-packing)
     - [2.2 Pixel addresses](#22-pixel-addresses)
     - [2.3 Display size and frame pointers](#23-display-size-and-frame-pointers)
@@ -99,7 +100,7 @@ and are where a later minor version adds fields.
 | [12] `BILINEAR` | [bilinear texture sampling](gpu_commands.md#27-bilinear-sampling); the transparent border, RGB565A8 and keyed taps with [6] (`GPU_BILINEAR_EN`; only with [4]) |
 | [31:13] | 0 |
 
-`BLNS_CFG2` reads 0 without a GPU. Everything else of the GPU (fences, the error record,
+`BLNS_CFG2` reads 0 without a GPU. The rest of the GPU (fences, the error record,
 `WAIT_REFR_DONE`, `RESET_STATE`, the source formats 0–4; 5 with [6]) is present in every build with a
 GPU. Build options that change only timing (run-ahead, the VRAM read latency) or the
 integration (the reset style) are not reported.
@@ -115,6 +116,32 @@ The driver reads these registers once, into `blns_t.caps`
 ---
 
 ## 2. Pixels and the frame buffer
+
+### How a frame buffer works
+
+<details>
+<summary>New to frame buffers? What the controller does</summary>
+
+A display shows a grid of pixels, refreshed many times a second. A frame-buffer
+controller keeps one number per pixel in a video memory (the VRAM) and, at every refresh,
+reads them in order, turns each into a colour and sends it to the panel. Software draws
+by writing those numbers; the controller keeps the picture on screen without the
+processor's help. (A panel with its own memory, behind the DBI driver or an external
+one, is sent a frame only when the refresh timer or software asks for one: §3.)
+
+</details>
+
+The fewer bits a pixel takes, the more pixels fit in the VRAM and the less memory traffic
+the refresh needs, but the fewer colours a pixel can name directly. Belenos packs 1, 2,
+4, 8 or 16 bits per pixel into 32-bit words. At 16 bpp a pixel is its own colour
+(RGB565); at 8 bpp it is a small colour of its own (RGB332) or an index; below that it is
+always an index, into a hardware table or into the programmable LUT. Every path ends in
+RGB888, the colour sent to the display driver (§2.1, §4).
+
+![Animation of the pixel path: a 32-bit VRAM word is split into pixels, least significant first, at 1 to 16 bits per pixel, and each pixel is converted to an RGB888 colour through RGB565, RGB332, the CGA table, the 2 bpp palettes or the LUT](anim/pixel_path.gif "interactive:pixel-path")
+
+*On the [documentation website](https://arvern-silicon.com/docs/belenos/programming_model/) this figure is interactive: change the depth, the word and
+the colour tables, and follow any pixel to its colour.*
 
 ### 2.1 Pixel formats and packing
 
@@ -165,7 +192,7 @@ One, two or four frame pointers (`FRAME_NR`) hold pixel addresses of frames in t
 
 ![FRAME_SEL](img/reg_frame_sel.svg)
 
-With two frame pointers, double buffering is: draw in frame 1 (with the GPU or through
+With two frame pointers, double buffering works as follows: draw in frame 1 (with the GPU or through
 the VRAM window) while the refresh shows frame 0, then select frame 1 in `FRAME_SEL`
 between frames (wait for `REFR_DONE`). `REFR_PITCH` sets the distance between the lines the refresh reads (0 =
 the frame width): with a pitch wider than `DISP_SIZE`, the displayed frame is a window
@@ -222,7 +249,7 @@ With `DISP_CFG.PIX_DOUBLE = 1` the refresh still sends `DISP_SIZE` (W × H) pixe
 reads a frame of ⌈W/2⌉ × ⌈H/2⌉ pixels (pitch ⌈W/2⌉) at the refresh frame pointer: every
 pixel is sent twice in a row and every scan line twice, in any scan order. A 160 × 120
 picture fills a 320 × 240 panel with a quarter of the memory and a quarter of the
-drawing; at 8 bpp four such frames fit where two full-size ones did.
+drawing: four such frames take the memory of one full-size frame.
 
 Precisely, with the half-size frame walked under the same swaps: pixel k of panel scan
 line j is pixel ⌊k/2⌋ of source scan line ⌊j/2⌋. With an odd dimension the last pixel
@@ -338,8 +365,8 @@ the next pixel that looks it up, mid-frame.
 The driver: `blns_lut_load()`, `blns_lut_select()` ([example](driver_guide.md#9-examples)).
 
 LUT reads take one wait state and writes none, plus the cycles in which the refresh is
-reading the LUT: it has priority, but **at most 4** in a row: an access that has lost 4
-cycles takes the next one (the refresh stalls for that cycle, which its pixel FIFO
+reading the LUT. The refresh has priority, but for **at most 4** cycles in a row: an
+access that has lost 4 cycles takes the next one (the refresh stalls for that cycle, which its pixel FIFO
 absorbs). The bound matters with a driver that takes a pixel in every cycle (the DPI
 driver filling a line buffer, an exported BDI sink), where the refresh can read the LUT
 for thousands of cycles in a row.
@@ -420,7 +447,7 @@ colours are not latched (like the LUT entries): a colour write applies from the 
 cursor pixel sent.
 
 **DBI.** The panel keeps the image, so the cursor moves when a frame is sent: with the
-`REFRESH` timer that is at once, with manual refreshes a move needs one. A windowed refresh
+`REFRESH` timer that happens at once; with manual refreshes a move needs one. A windowed refresh
 (`HW_WINDOW_EN = 0`, CASET / PASET sent by software, the frame pointer, `DISP_SIZE` and
 `REFR_PITCH` on a sub-rectangle) sends a sub-frame and the cursor is relative to it:
 subtract the sub-rectangle's corner from the position (the driver: `blns_cursor_origin()`),
@@ -569,8 +596,8 @@ Offsets from the start of the register port:
 | other | — | — | — | read 0 |
 
 The page from `0x200` reads 0 and ignores writes. In `belenos_regs.h` these are
-`regs->DIF.CFG` … `regs->DIF.IRQ_FLAG`, with fields `BLNS_DIF_<REG>_<FIELD>_Msk`; five
-fields have shorter names there: `PHY_SEL` is `BLNS_DIF_CFG_PHY_SPI_Msk` (1 = SPI),
+`regs->DIF.CFG` … `regs->DIF.IRQ_FLAG`, with fields `BLNS_DIF_<REG>_<FIELD>_Msk` (the bits
+of `DIF_IRQ_EN` and `DIF_IRQ_FLAG` share `BLNS_DIF_IRQ_<FLAG>_Msk`); five fields have shorter names there: `PHY_SEL` is `BLNS_DIF_CFG_PHY_SPI_Msk` (1 = SPI),
 `HW_WINDOW_EN` `BLNS_DIF_CFG_HW_WINDOW_Msk`, `SCAN_SYNC_EN` and `TE_SYNC_EN`
 `BLNS_DIF_SYNC_SCAN_EN_Msk` and `BLNS_DIF_SYNC_TE_EN_Msk`, `DFILL_PENDING`
 `BLNS_DIF_STATUS_DFILL_PEND_Msk`.
@@ -735,7 +762,7 @@ pad, the board both ways, the input pad and the route to the synchroniser's firs
 Worked example, an ILI9341 at `hclk` = 111 MHz (T = 9 ns) with the scanline sync:
 `CLK_DIV` = 3 gives `WR` 36 ns low and high and a 72 ns write cycle (≥ 66 ns), one
 pixel every 8 cycles; `RD_DIV` = 5 gives `RD` 99 ns low and high (≥ 90 ns, read cycle
-198 ns), which leaves 99 − 40 − 9 = 50 ns for t_IO. With `RD_DIV` = 0 the reads would
+207 ns with the turnaround cycle), which leaves 99 − 40 − 9 = 50 ns for t_IO. With `RD_DIV` = 0 the reads would
 need `CLK_DIV` = 5 (`RD` 99 ns), and every pixel would take 12 cycles instead of 8;
 `CLK_DIV` = 4 gives `RD` 81 ns high, which violates t_RDH. `blns_dbi_config()` derives
 `RD_DIV` from the clock this way when its `rd_div` is 0.
@@ -799,7 +826,12 @@ where they mean the same, the bits of the DBI driver. Unlisted offsets and bits 
 
 `0x1C8`–`0x1F8` read 0; the HDMI registers (`DIF_TYPE = 5`) are on the driver's second
 page, from `0x200` ([HDMI registers](#111-hdmi-registers)). In `belenos_regs.h` these are
-`regs->DPI.*` and `regs->HDMI.*`, with fields `BLNS_DPI_<REG>_<FIELD>_Msk`.
+`regs->DPI.*` and `regs->HDMI.*`, with fields `BLNS_DPI_<REG>_<FIELD>_Msk` (`<REG>` without
+its `DIF_` / `DPI_` prefix). The exceptions: `DPI_EN` is `BLNS_DPI_CFG_EN_Msk`, `DPI_HDMI.HDMI`
+`BLNS_DPI_HDMI_EN_Msk`, the interrupt bits `BLNS_DPI_IRQ_<FLAG>_Msk`, `DPI_H_ACT` / `DPI_V_ACT`
+`BLNS_DPI_ACT_Msk`, the blanking fields `BLNS_DPI_BLANK_FP_Msk`, `BLNS_DPI_BLANK_SYNC_Msk` and
+`BLNS_DPI_BLANK_BP_Msk`, and the `DPI_DDC` line levels `BLNS_DPI_DDC_SCL_IN_Msk` /
+`BLNS_DPI_DDC_SDA_IN_Msk`.
 
 ![DPI_CAPS](img/reg_dpi_caps.svg)
 
@@ -858,6 +890,25 @@ A write goes to a staging copy, and reads return it. `LCD_ON`, `LCD_RESET` and
   waits for it to read 0 always ends.
 
 ### 10.3 Panel timing
+
+<details>
+<summary>New to display timing? Why there are porches</summary>
+
+A parallel RGB panel receives one pixel per clock, line after line, and has no memory of
+its own: the controller must resend the whole picture at every frame. Between lines and
+between frames it sends nothing visible for a while, a legacy of the time the electron
+beam of a tube needed to fly back. The *data enable* (DE) marks the visible pixels; the
+*syncs* (HSYNC, VSYNC) separate the lines and the frames; the *porches* are the blank
+stretches around them. Belenos counts a line from its first visible pixel; a datasheet
+that counts from the sync edge describes the same cycle. Every panel's datasheet gives
+the numbers it needs.
+
+</details>
+
+![Animation of panel timing: the frame is scanned pixel by pixel through the active area, the horizontal front porch, sync and back porch, then the vertical ones, with DE, HSYNC and VSYNC drawn below](anim/panel_timing.gif "interactive:panel-timing")
+
+*On the [documentation website](https://arvern-silicon.com/docs/belenos/programming_model/) this figure is interactive: enter any panel's timing and
+watch the scan; the frame rate follows from the pixel rate.*
 
 A line is `H_ACT` active pixels, then the front porch, the sync and the back porch; a
 frame is `V_ACT` active lines, then the vertical front porch, sync and back porch, all in
@@ -1058,7 +1109,7 @@ The HDMI registers (`DIF_TYPE = 5`) are on the driver's second page, from `0x200
 | Offset | Name | Access | Reset | Fields |
 |---|---|---|---|---|
 | `0x200` | `DPI_DDC` | RW | `0x0000_0300` | [0] `SCL_LOW`, [1] `SDA_LOW`: 1 pulls the line low; [8] `SCL`, [9] `SDA`: the line levels (RO); RAZ/WI without the [DDC register](#114-ddc) |
-| `0x204` | `DPI_HDMI` | RW | 0 | [0] `HDMI` HDMI signalling instead of DVI, [1] `AVI` the AVI InfoFrame once per frame (both taken at the next start of vertical blanking); its fields: [5:4] `PICTURE` aspect ratio, [7:6] `QUANT` RGB quantization range, [11:8] `ACTIVE` format aspect ratio, [22:16] `VIC`; [2] `AUD` [HDMI audio](#113-hdmi-audio), [3] `GP` the generic packet once per frame (with `DPI_AUDIO_EN`, else RAZ/WI); RAZ/WI without [HDMI mode](#112-hdmi-mode) |
+| `0x204` | `DPI_HDMI` | RW | 0 | [0] `HDMI` HDMI signalling instead of DVI, [1] `AVI` the AVI InfoFrame once per frame (both taken at the next start of vertical blanking); its fields: [5:4] `PICTURE` aspect ratio, [7:6] `QUANT` RGB quantisation range, [11:8] `ACTIVE` format aspect ratio, [22:16] `VIC`; [2] `AUD` [HDMI audio](#113-hdmi-audio), [3] `GP` the generic packet once per frame (with `DPI_AUDIO_EN`, else RAZ/WI); RAZ/WI without [HDMI mode](#112-hdmi-mode) |
 | `0x208` | `DPI_AUD` | RW | 0 | [19:0] `N` of the clock regeneration packet (a multiple of 128, see [clock regeneration](#113-hdmi-audio): [6:0] read 0, writes to them ignored), [27:24] `FS` channel-status sampling frequency (bits 24–27), [31:28] `WL` channel-status word length (bits 32–35); read by the pixel domain while audio is on there; writes ignored while `AUD` is set and until the pixel domain has seen it clear (see [Changes](#113-hdmi-audio)); RAZ/WI without `DPI_AUDIO_EN` |
 | `0x20C` | `DPI_AUD_STAT` | RO | 0 | [19:0] `CTS` the last measured (kept when audio stops; it may read 0 after a reset of the pixel domain), [24] `LOST` an audio frame was lost since audio started, [25] `ACTIVE` audio on in the pixel domain (`AUD` set, HDMI mode on, `CLK_DIV = 0`), a few clocks of both domains after `AUD` changes; `LOST` reads 0 whenever `ACTIVE` reads 0 (it clears while audio is off); RAZ/WI without `DPI_AUDIO_EN` |
 | `0x210` | `DPI_PKT0` | RW | 0 | the generic packet's header: [7:0] HB0, [15:8] HB1, [23:16] HB2; read-only while `GP` is set (writes ignored); RAZ/WI without `DPI_AUDIO_EN` |
@@ -1105,7 +1156,7 @@ format.
   also taken when setting `DPI_EN` starts the driver: writes to them are ignored from the
   `DPI_EN` write until the driver runs (while `DPI_CTRL.UPDATE` reads 1), as for the
   staged configuration.
-- **Quantization range.** The default range of the CTA-861 CE formats (a `VIC` other
+- **Quantisation range.** The default range of the CTA-861 CE formats (a `VIC` other
   than 0 and 1) is limited (16–235), that of 640 × 480 (VIC 1) and of the IT formats
   (VIC 0) full. A PC-style
   framebuffer uses the whole 0–255 range: on a CE timing (720 × 480, 1280 × 720, ...)
@@ -1134,7 +1185,7 @@ instance, which some sinks show as the source's name).
   (`DPI_HDMI.HDMI`) with `CLK_DIV = 0`, in a horizontal blanking of at least 63 pixels,
   at an audio frame rate within the [rates](#113-hdmi-audio) below; `DPI_AUD_STAT.ACTIVE`
   tells when audio is on.
-- **Input.** I2S with Belenos the clock slave: `LRCK` low for the left channel, the most
+- **Input.** I2S with Belenos the clock target: `LRCK` low for the left channel, the most
   significant bit one `BCLK` after the `LRCK` edge, data launched on falling edges, slots
   of up to 63 bits: the 24 most significant bits are kept, a shorter slot zero-filled. The
   three lines are sampled through synchronisers in the pixel domain, and SD and `LRCK`
@@ -1194,13 +1245,13 @@ instance, which some sinks show as the source's name).
 
 With `DIF_TYPE = 5` and `DPI_DDC_EN = 1`, `DPI_DDC` gives software the two lines of the
 HDMI DDC, the I2C bus on which the monitor offers its EDID (address 0x50: its preferred
-mode, its screen size, the modes it accepts). The I2C master runs in software:
+mode, its screen size, the modes it accepts). The I2C controller runs in software:
 
 - `SCL_LOW` / `SDA_LOW` drive `ddc_scl_pd_o` / `ddc_sda_pd_o`, the output enables of two
   open-drain pads (data 0) with pull-ups on the board, as I2C requires. Both reset to 0,
   the lines released.
 - `SCL` / `SDA` read the line levels through a two-stage synchroniser: a level reads back
-  two `hclk_i` cycles after it changes on the pin, so a master samples SDA once SCL reads
+  two `hclk_i` cycles after it changes on the pin, so a controller samples SDA once SCL reads
   high, and waits for SCL to read high after releasing it (a monitor may stretch the
   clock).
 - HDMI connectors carry the DDC at 5 V: the board level-shifts it to the pads.

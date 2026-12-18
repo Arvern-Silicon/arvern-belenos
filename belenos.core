@@ -15,7 +15,7 @@ CAPI=2:
 # (sim/rtl_sim/bin/check_core_manifest.py, run by run_lint).
 # ----------------------------------------------------------------------------
 
-name: arvern:belenos:belenos:0.1.0
+name: arvern:belenos:belenos:1.0.0
 description: Belenos 32-bit graphic controller (AHB-Lite register and VRAM ports, GPU; display drivers MIPI-DBI 8080/SPI, MIPI-DPI and HDMI with audio, or the exported BDI).
 
 filesets:

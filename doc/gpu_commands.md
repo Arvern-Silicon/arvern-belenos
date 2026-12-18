@@ -4,7 +4,7 @@
 
 # Belenos GPU command set
 
-*The 2D GPU of the Belenos graphic controller at register level, for firmware and driver
+*The 2D GPU of the Belenos graphics controller at register level, for firmware and driver
 writers: its registers, the command stream, raster operations, errors, every command and
 feature, and performance. The rest of the register map is in
 [register_map.md](register_map.md) and the [programming model](programming_model.md);
@@ -101,28 +101,28 @@ commands take one operand: the next word of the stream.
   `GPU_OVFL`: check `GPU_STAT.FREE` before pushing a command sequence. Words pushed
   while the GPU is stopped on an error are queued as usual, until the FIFO is full;
   `CLEAR_ERR` discards them with the rest of the FIFO.
-- **The stream is parsed as it is pushed.** The GPU tracks, as words are pushed, whether
-  the next one is an operand or [immediate data](#19-immediate-source), by the encoding of
-  each command word (whatever the build: a refused command's operand is still counted
-  as its operand). It counts only the words the FIFO accepts. After a dropped word the
+- **The stream is parsed as it is pushed.** As words are pushed, the GPU tracks from the
+  encoding of each command word whether the next one is an operand or
+  [immediate data](#19-immediate-source). It does so whatever the build: a refused
+  command's operand is still counted as its operand. It counts only the words the FIFO accepts. After a dropped word the
   stream is therefore out of step: the next word pushed is taken as the missing operand
   (or command), and the words after it are misread. `CLEAR_ERR`, `ABORT` and `DISCARD`
   do not repair this (the GPU does not know a word was lost, see
   [errors](#6-errors-abort-and-flush)); only `GPU_EN` = 0 then 1 resynchronises the
   stream: the next word pushed is decoded as a command. The driver never pushes into a
-  full FIFO. A stream the pusher itself stopped inside a command (a timeout in a long
-  push) is made whole by `DISCARD` without losing the work queued.
+  full FIFO. When the pusher itself stops inside a command (a timeout in a long push),
+  `DISCARD` makes the stream whole again without losing the queued work.
 - **Status and events.** `GPU_IDLE` is raised when `BUSY` falls after a word was pushed
   since the previous `GPU_IDLE` (a `DISCARD` marker alone raises none). A GPU stopped on a
   refused word stays `BUSY`, so it raises `GPU_ERR`, not `GPU_IDLE`; after `ERR_CAUSE` 5 or
   6 (their words already taken) `BUSY` falls once nothing else is queued, and `GPU_IDLE`
-  is raised as well. A wait for the GPU tests both. `GPU_DONE` is raised when an `EXEC` completes (every kind, a triangle included),
+  is raised as well. Code that waits for the GPU therefore tests both. `GPU_DONE` is raised when an `EXEC` completes (every kind, a triangle included),
   and also for a rectangle the clip window trims away and for a `TRI` in address mode
   (nothing drawn); not for a primitive abandoned by `ABORT` or `ERR_CAUSE` 5. A `FENCE`
   with `IRQ` raises `GPU_FENCE` ([fences](#21-fences)).
-- **FIFO low water** (`IRQ_FLAG` [10] `GPU_FIFO_LOW`): raised when `FREE` rises above
-  `GPU_FIFO_LOW.THRESH`, from `THRESH` or less to more (a flush included), an edge: once
-  per crossing. `THRESH` resets to half the depth (`FREE` from `depth / 2` to
+- **FIFO low water** (`IRQ_FLAG` [10] `GPU_FIFO_LOW`): raised once per crossing, when
+  `FREE` goes from `GPU_FIFO_LOW.THRESH` or less to more than `THRESH` (a flush
+  included). `THRESH` resets to half the depth (`FREE` from `depth / 2` to
   `depth / 2 + 1`); 0 fires at the first free word, the depth or more never. A write
   to `GPU_FIFO_LOW` re-arms the event: with `FREE` already above the new value, it
   fires in the next cycle, so a producer clears the flag, writes the threshold it
@@ -134,7 +134,9 @@ commands take one operand: the next word of the stream.
   frame width: the `DISP_SIZE` width, halved with pixel doubling, **never
   `REFR_PITCH`**. With a virtual frame wider than the display (`REFR_PITCH` set), give
   the pitch explicitly. In address mode it is taken when the `EXEC` starts (with
-  `GFX_MODE`), in [x/y mode](#10-coordinates-and-clipping) at the `SET_DST` / `SET_XY`.
+  `GFX_MODE`). In [x/y mode](#10-coordinates-and-clipping) the destination's is taken at the
+  `SET_DST` / `SET_XY`; the source's and a free-pitch texture's are still taken when the
+  `EXEC` starts.
   The source of `EXEC_EXPAND` is the exception: its pitch 0 is the rectangle width. The
   driver replaces pitch 0 by the display pitch at each call.
 - **One owner, settings kept.** The GPU keeps every [setting](#33-gpu-settings) from one
@@ -143,7 +145,7 @@ commands take one operand: the next word of the stream.
   uses.
 
 What the driver adds on top of these rules (waiting for FIFO room for a whole call,
-the recover, the prologue of a recorded list, the values it always sends) is in the
+the recovery, the prologue of a recorded list, the values it always sends) is in the
 [driver conventions](driver_guide.md#4-conventions).
 
 ### 3.2 Command quick reference
@@ -267,6 +269,25 @@ The fields of an `EXEC` word (raster op, swaps, `REMAP`, `MPLANE`, `TRI`, `OPAQU
 
 ## 4. Raster operations
 
+<details>
+<summary>New to raster operations? Drawing with logic</summary>
+
+A raster operation decides what a drawing command writes into each destination pixel
+from the pixel it brings (the source, S) and the pixel already there (the destination,
+D). The plain copy is `S`; some operations invert one side (`¬S`, `¬D`), most combine the
+two bit by bit (`S ∧ D`, `S ⊕ D`, …). `S ⊕ D` drawn twice puts the destination back, the
+classic way to draw and erase a software cursor or a rubber-band selection; operations
+13–15 write a constant wherever S is not transparent, turning a sprite into a mask or a
+silhouette. The GPU applies the operation to every pixel it draws, so the processor never
+touches the pixels.
+
+</details>
+
+![Animation of the raster operations: a sprite is drawn over a destination with copy, transparent copy and fill, through operations such as S, S xor D and the silhouette operation 15](anim/raster_ops.gif "interactive:raster-ops")
+
+*On the [documentation website](https://arvern-silicon.com/docs/belenos/gpu_commands/) this figure is interactive: pick any operation and command
+and inspect any pixel.*
+
 `S` is the source pixel (the fill colour for `EXEC_FILL`), `D` the destination pixel.
 
 | Op | Result | | Op | Result |
@@ -331,8 +352,8 @@ driver does: [driver conventions](driver_guide.md#4-conventions)).
   are found after their words were taken: the `EXEC` of cause 5 is gone and the decoder
   may have gone on (with [run-ahead](#242-run-ahead), a primitive already decoded behind the
   faulting one is dropped with it: not drawn, no `GPU_DONE`; the settings its command
-  words made remain), the `CALL` of cause 6 is taken with its address. The causes, in
-  order of precedence (4, then 3, 2, 1, for a word that is several). A `SET_EXT` word
+  words made remain), the `CALL` of cause 6 is taken with its address. A word with
+  several causes reports the first in the order 4, 3, 2, 1. A `SET_EXT` word
   refused for its sub-command, a `SET_AUX` word refused for its `SEL`, its `PITCH` or
   `TBORDER` (absent or reserved), an `EXEC_FILL` `LINE` refused for `LINE` or `AA` (absent) or for `TRI`,
   and a `CALL` inside a list take no operand: as a list's last word they report their
@@ -356,8 +377,8 @@ driver does: [driver conventions](driver_guide.md#4-conventions)).
   taps): the fault waits for it.
   The refresh wraps its addresses modulo 2^`VRAM_AW`.
 - `GPU_CTRL.CLEAR_ERR` flushes the FIFO and clears `ERR` (written without an error, it
-  flushes the queued words). A rectangle in progress completes; a primitive in the
-  set-up stage completes too without [run-ahead](#242-run-ahead), and is dropped with it.
+  flushes the queued words). A rectangle in progress completes. A primitive in the
+  set-up stage also completes without [run-ahead](#242-run-ahead); with run-ahead it is dropped.
 - `GPU_CTRL.ABORT` flushes the FIFO and abandons the rectangle in progress (no
   `GPU_DONE`; the pixels already merged into its destination word are still written, so
   the rectangle is left drawn up to that point). A pixel that reaches the merge stage in
@@ -371,8 +392,9 @@ driver does: [driver conventions](driver_guide.md#4-conventions)).
   keeps its value until the next `EXEC` is decoded: it holds the last `EXEC`, the word a
   cause 5 reports.
 - A rectangle running past the VRAM is reported even when the decoder has already
-  stopped on a later word: cause 5 replaces that error's record, the earlier command
-  first. A `CLEAR_ERR` (or, outside `ERR`, an `ABORT`) taking effect in the cycle of the
+  stopped on a later word: cause 5 replaces that word's record (`ERR_OPCODE`, `ERR_CAUSE`
+  and `GPU_ERR` give the rectangle's `EXEC`, the earlier command) and raises the
+  `GPU_ERR` interrupt again. A `CLEAR_ERR` (or, outside `ERR`, an `ABORT`) taking effect in the cycle of the
   fault abandons the rectangle with no record and no interrupt; an `ABORT` while in
   `ERR` does not cancel the record.
 - In a [command list](#20-command-lists), a refused word stops the GPU in the same way: the
@@ -429,7 +451,7 @@ driver does: [driver conventions](driver_guide.md#4-conventions)).
   With `CLEAR_ERR` and / or `ABORT` in the same write the flush applies first, and the
   push side is then in step: no marker is needed (none is queued; the operand a flush
   would discard is not awaited). `ABORT` | `CLEAR_ERR` | `DISCARD` is therefore a
-  complete recover in one write, with no `GPU_EN` pulse: the FIFO empty, the settings
+  complete recovery in one write, with no `GPU_EN` pulse: the FIFO empty, the settings
   kept, the stream in step. In `ERR` no marker is queued either (only a flush leaves
   `ERR`, and the push side is already in step for it). `DISCARD` belongs to the context
   that pushes: written from another one between a command word and the operand it is
@@ -508,12 +530,14 @@ only.*
   2^`DIM_W` or more wraps (its high bits are ignored), and 0 is stored as 1, so both
   draw something (a width of 1024 at `DIM_W` = 10 draws one pixel; the same holds for
   the `N` of `EXEC_SPAN` and `EXEC_TEXSPAN`). The size resets to 1 × 1. The driver
-  refuses both.
+  sends neither: a side of 0 returns `BLNS_OK` with nothing pushed, a side above
+  `caps.size_max` (2^min(`DIM_W`, 14) − 1) returns `BLNS_ERR_PARAM`.
 - The base address of a surface is the **first pixel visited** (see the
   [rectangle walks](#8-rectangle-walks)); the swap fields of `EXEC` set the
   walk of the source and the destination independently, so a copy can rotate or mirror.
   With CL swap the width is the length of the vertical run.
-- `GFX_MODE` and the display width are taken when an `EXEC` starts.
+- `GFX_MODE` and the display width are taken when an `EXEC` starts (in x/y mode the
+  destination's pitch-0 width is taken earlier, at the `SET_DST` / `SET_XY`: [pushing](#31-pushing)).
 - `EXEC_SPAN` draws a horizontal run in one word. It behaves exactly as: destination
   base += `DELTA` (−8192 … +8191, pitch unchanged), `SET_SIZE` width × 1, `EXEC_FILL`
   with op 0 (S) and no swaps. The moved base and the width × 1 size stay for the next
@@ -601,9 +625,10 @@ In x/y mode:
 
 - the signed `DELTA` of `EXEC_SPAN`, `EXEC_EXPAND`, `EXEC_TEXSPAN` and `EXEC_TEXRECT` moves x
   (a string is one `EXEC_EXPAND` per glyph; a span on another row costs one `SET_XY`).
-  A `DELTA` moves the address-mode base and x together, whatever the mode, and each
-  mode draws with its own: a `SET_DST` that changes the mode and is cut before its
-  operand shows the other one moved;
+  A `DELTA` adds to both the address-mode base and x, whatever the mode, and each
+  mode draws with its own. A `SET_DST` changes the mode at its word but loads the base,
+  or the origin and position, only at its operand: one cut before its operand leaves
+  the new mode with its earlier base, or x, moved by every `DELTA` since it was set;
 - the rectangle is **trimmed to the clip window** before it is drawn: `SET_CLIP`
   [11:0] x0, [23:12] y0, operand [11:0] x1, [23:12] y1, signed and inclusive, as LVGL
   areas. After reset the window is the whole range (no clipping). Only the visible part
@@ -612,7 +637,7 @@ In x/y mode:
   `GPU_DONE`; a triangle's walk is its box intersected with the window.
 - (x, y) is the first pixel visited: the swaps work as in address mode.
 
-In x/y mode, pitch 0 becomes the frame width of the time of the `SET_DST` or `SET_XY`, for
+In x/y mode, pitch 0 becomes the frame width at the time of the `SET_DST` or `SET_XY`, for
 the start address and the line step alike.
 
 ```c
@@ -928,7 +953,7 @@ arranged in blocks, an image drawn with another palette.
   `INV` with the command word, the pointer with its operand, so one cut by `CLEAR_ERR` or
   `ABORT` between the two (its operand flushed) has changed `INV` and not the pointer.
   How the driver tracks the pointers (refusing a draw until one is set, forgetting them
-  at a recover) is in the [driver conventions](driver_guide.md#4-conventions).
+  at a recovery) is in the [driver conventions](driver_guide.md#4-conventions).
 - The GPU keeps the last table word it read (dropped at each command start and while
   frozen): runs of one colour or of neighbouring indices read the table once. A remapped
   command goes one pixel per step; `DST` reads the destination of every pixel (cycles in
@@ -1204,13 +1229,15 @@ image while the GPU is held.
 
 ## 24. Performance
 
-Best case, cycles per pixel with no VRAM contention, measured by the `gpu_perf` test in
-the default configuration (`VRAM_RD_LAT` = 1, no run-ahead, no blending, no triangles);
-the blending rows in the `ultra` configuration (the default with blending, run-ahead and
-triangles), which gives the same values for every other row; the bilinear rows in the
-`*_bil` configurations (`GPU_BILINEAR_EN` = 1), as the slope between a 16 × 8 and a 48 × 8
-rectangle, like the RGB565A8 rows. The test checks each figure
-as a floor and as a ceiling (within one cycle) at the read latencies given here:
+Best-case cycles per pixel with no VRAM contention, measured by the `gpu_perf` test. Most
+rows come from the default configuration (`VRAM_RD_LAT` = 1, no run-ahead, no blending, no
+triangles). The blending rows come from the `ultra` configuration (the default with
+blending, run-ahead, triangles, bilinear sampling and a 32-word command FIFO), which gives the
+same values for every other row. The bilinear rows come from the configurations built with
+`GPU_BILINEAR_EN` = 1: `classic_bil` (no blending) for the opaque rows, `performance` and
+`ultra` for the RGB565A8 rows, which need blending; like the
+RGB565A8 rows, they are the slope between a 16 × 8 and a 48 × 8 rectangle. The test checks
+each figure as a floor and as a ceiling (within one cycle) at the read latencies given here:
 
 | Operation | Cycles per pixel |
 |---|---|
@@ -1250,13 +1277,13 @@ as a floor and as a ceiling (within one cycle) at the read latencies given here:
 A copy along rows takes, in one step, every pixel its destination word and its source word
 share, so it runs at the speed of the VRAM port, like a FILL. Where its source lies in the
 word it writes and trails the destination along the walk (a scroll to the right or down by
-less than a word, walked forward), it goes a pixel at a time there, so that the image stays
-the one of a copy done pixel by pixel: 5 cycles per pixel at 8 and 16 bpp (10 and 5 times
+less than a word, walked forward), it goes a pixel at a time there, so that the image matches
+a copy done pixel by pixel: 5 cycles per pixel at 8 and 16 bpp (10 and 5 times
 the plain copy), about 2 below 8 bpp. Walk such a copy the other way (the X swap on both
-sides, the bases at the right ends of the rows), so that the source leads: it then keeps
+sides, the bases at the right ends of the rows), so that the source leads. It then keeps
 the word rate: a scroll right by 1 pixel walked that way measures 0.5 at 8 bpp and 1 at
-16 bpp, and below 8 bpp the rate of a copy a part of a byte apart (0.375 at 4 bpp), as a
-scroll left by 1 pixel, whose source leads walked forward.
+16 bpp, and below 8 bpp it runs at the rate of a copy a part of a byte apart (0.375 at
+4 bpp), like a scroll left by 1 pixel, whose source leads when walked forward.
 
 In a build with a VRAM read latency of 2 (the read data registered, `VRAM_RD_REG_EN`, or
 a two-cycle macro, `VRAM_RD_LAT` = 2; measured in the `rdlat2` and `rdreg`
@@ -1384,7 +1411,7 @@ The pen then moves to the end point, so a polyline costs 2 words per vertex. `SE
 |---|---|
 | [3:0] | raster op, all 16; ops 13–15 skip a colour equal to `SET_TRANSP` |
 | [6:4] | ignored (no swaps) |
-| [7] | `TRI`: must be 0 (`ERR_CAUSE` 1) |
+| [7] | `TRI`: must be 0 (`ERR_CAUSE` 1; 2 in a build without triangles, the default) |
 | [13:12] | `REMAP` as for a FILL: `SRC` the line colour, `DST` the destination through the table |
 | [16] `AA` | anti-aliased (needs `GPU_BLEND_EN`, else `ERR_CAUSE` 2); in the palette modes the solid line is drawn |
 | [17] `NO_LAST` | the last step (its end pixel, or the last AA column) is not drawn and does not count |
@@ -1428,7 +1455,7 @@ advances by the line's steps in x/y mode whatever is drawn or clipped.
 | phase | each line's steps; 0 at the `LINE_PATTERN` word, `PH_RST`, an `ERR_CAUSE` 5 fault | 0 | 0 |
 
 The phase is stream state: software can set it only to 0 and cannot read it, and it is 0
-after every flush, so the line decoded after a recover starts at phase 0 in every build.
+after every flush, so the line decoded after a recovery starts at phase 0 in every build.
 A command list runs with the pen, pattern and phase it finds: a list that wants a known
 rhythm sets `PH_RST` on its first line.
 

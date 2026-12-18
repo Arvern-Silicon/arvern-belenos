@@ -4,7 +4,7 @@
 
 # Belenos register map
 
-*The register port of the Belenos graphic controller: its address windows, the access
+*The register port of the Belenos graphics controller: its address windows, the access
 rules, the version policy and the global registers. The registers of each block are
 described with the block: the GPU in [gpu_commands.md](gpu_commands.md#2-gpu-registers),
 the display drivers in the [programming model](programming_model.md), the LUT in
@@ -35,8 +35,8 @@ legal ([access rules](#2-access-rules)).
 | `0x080`–`0x0FC` | 32 regs | reserved for new blocks | — |
 | `0x100`–`0x118` | 7 regs | [GPU](gpu_commands.md#2-gpu-registers) | `BLNS_CFG.GPU` = 1 (`GPU_EN`) |
 | `0x11C`–`0x17C` | 25 regs | reserved for GPU growth | — |
-| `0x180`–`0x1FC` | 32 regs | display driver ([DBI](programming_model.md#91-dbi-registers) or [DPI](programming_model.md#101-dpi-registers) registers) | always (an external driver with `DIF_TYPE = 0`) |
-| `0x200`–`0x27C` | 32 regs | display driver, second page ([HDMI registers](programming_model.md#111-hdmi-registers) of the DPI driver) | always (an external driver with `DIF_TYPE = 0`; reads 0 with the DBI driver) |
+| `0x180`–`0x1FC` | 32 regs | display driver ([DBI](programming_model.md#91-dbi-registers) or [DPI](programming_model.md#101-dpi-registers) registers) | always (served by the external driver with `DIF_TYPE = 0`) |
+| `0x200`–`0x27C` | 32 regs | display driver, second page ([HDMI registers](programming_model.md#111-hdmi-registers) of the DPI driver) | always (served by the external driver with `DIF_TYPE = 0`; reads 0 with the DBI driver) |
 | `0x280`–`0x7FC` | 352 regs | reserved | — |
 | `0x800`–`0xBFC` | 256 entries | [LUT](programming_model.md#42-programmable-lut) bank 0 | `BLNS_CFG.LUT` = 1 (`LUT_EN`) |
 | `0xC00`–`0xFFC` | 256 entries | LUT bank 1 | `BLNS_CFG.LUT2` = 1 (`LUT_BANKS = 2`) |
@@ -89,8 +89,8 @@ incompatible change is a new major version, an addition (a register in a reserve
 a field in bits that read 0, a command in a free encoding, a parameter whose default keeps
 the old build) a new minor version, a correction a new patch. Version 0 is a
 preview: any of these may still change between 0.x releases. The current value,
-`0x0001_0000`, is version 0.1.0. The driver accepts major version 0 only, and refuses an
-ID of 0 (no Belenos at that address) as well (`BLNS_ERR_ID`).
+`0x0100_0000`, is version 1.0.0. The driver accepts major version 1 only; it also refuses
+an ID of 0 (no Belenos at that address) with `BLNS_ERR_ID`.
 
 ---
 
@@ -98,7 +98,7 @@ ID of 0 (no Belenos at that address) as well (`BLNS_ERR_ID`).
 
 | Offset | Name | Access | Reset | Fields |
 |---|---|---|---|---|
-| `0x000` | `BLNS_ID` | RO | `0x0001_0000` | [31:24] major, [23:16] minor, [15:8] patch ([versions](#3-versions)) |
+| `0x000` | `BLNS_ID` | RO | `0x0100_0000` | [31:24] major, [23:16] minor, [15:8] patch ([versions](#3-versions)) |
 | `0x004` | `BLNS_CFG` | RO | build | [configuration](programming_model.md#1-identification) |
 | `0x008` | `BLNS_CFG2` | RO | build | [GPU configuration](programming_model.md#1-identification): [3:0] `FIFO_AW`, [12:4] one bit per optional feature, up to [12] `BILINEAR` (0 without a GPU) |
 | `0x00C` | `VRAM_WORDS` | RO | build | [24:0] VRAM depth in 32-bit words ([identification](programming_model.md#1-identification)) |
@@ -157,8 +157,8 @@ Only `DIM_W` bits of each field exist ([display size](programming_model.md#23-di
 ![CURSOR_ADDR](img/reg_cursor_addr.svg)
 
 The cursor registers exist with `CURSOR_EN` (`BLNS_CFG.CURSOR`); without it the six read 0
-and ignore writes. `CURSOR_ADDR` has no bits below `VRAM_AW` = 8 (the block is then at
-word 0). All but the colours are taken at a frame start
+and ignore writes. With `VRAM_AW` below 8, `CURSOR_ADDR` has no bits (the block
+is then at word 0). All but the colours are taken at a frame start
 ([hardware cursor](programming_model.md#44-hardware-cursor)).
 
 ---

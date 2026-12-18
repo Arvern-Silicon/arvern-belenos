@@ -420,7 +420,7 @@ BLNS_STATIC_ASSERT(sizeof(BLNS_TypeDef)              == 0x1000, "BLNS register p
 #define BLNS_GPU_TEX_SHADE_Msk          BLNS_FIELD(16u, 8u)
 #define BLNS_GPU_TEX_REMAP_Pos          14u             /* TEXSPAN / TEXRECT remap: 0 off, 1 SRC, 2 DST */
 #define BLNS_GPU_TEX_REMAP_Msk          BLNS_FIELD(14u, 2u)
-#define BLNS_GPU_OP_FENCE               (0xFu << 28)    /* [23:0] TAG, [24] IRQ */
+#define BLNS_GPU_OP_FENCE               (0xFu << 28)    /* [23:0] TAG, [24] IRQ, [25] AUTO */
 #define BLNS_GPU_PITCH_Msk              BLNS_FIELD(0u, 16u)
 #define BLNS_GPU_SIZE_W_Pos             0u
 #define BLNS_GPU_SIZE_W_Msk             BLNS_FIELD(0u, 14u)

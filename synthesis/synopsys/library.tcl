@@ -38,9 +38,12 @@ set LIB_BC_OPCON  [set ${LIB_FLAVOR}::LIB_BC_OPCON]
 set LIB_WIRE_LOAD [set ${LIB_FLAVOR}::LIB_WIRE_LOAD]
 set NAND2_NAME    [set ${LIB_FLAVOR}::NAND2_NAME]
 
-# Optional clock period override from library setup
+# Optional clock period overrides from library setup
 if {[info exists ${LIB_FLAVOR}::CLOCK_PERIOD]} {
     set CLOCK_PERIOD [set ${LIB_FLAVOR}::CLOCK_PERIOD]
+}
+if {[info exists ${LIB_FLAVOR}::PCLK_PERIOD]} {
+    set PCLK_PERIOD [set ${LIB_FLAVOR}::PCLK_PERIOD]
 }
 
 # Set library (LIB_WC_FILE / LIB_BC_FILE may be lists when multiple Vt variants are loaded)

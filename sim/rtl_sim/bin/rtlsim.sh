@@ -24,6 +24,35 @@
 ###############################################################################
 #                            Parameter Check                                  #
 ###############################################################################
+#----------------------------------------------------------------------------
+# Memory guard: the simulator is killed above ARV_SIM_MEM_MB of resident memory
+# (default 4096). A zero-delay loop in the design makes the simulator's event
+# queue grow without bound; this turns it into a failing test instead of an
+# exhausted machine. Ctrl-C still stops the simulation.
+#----------------------------------------------------------------------------
+arv_sim_guard() {
+    local lim_mb=${ARV_SIM_MEM_MB:-4096}
+    "$@" &
+    local pid=$!
+    ( while kill -0 $pid 2>/dev/null; do
+          rss=$(ps -o rss= -p $pid 2>/dev/null | tr -d ' ')
+          if [ -n "$rss" ] && [ "$rss" -gt $(( lim_mb * 1024 )) ]; then
+              kill -9 $pid 2>/dev/null
+              echo "ERROR: simulation killed by the memory guard: $(( rss / 1024 )) MB resident (limit ${lim_mb} MB, ARV_SIM_MEM_MB)"
+              exit 0
+          fi
+          sleep 1
+      done ) &
+    local wd=$!
+    trap "kill -9 $pid $wd 2>/dev/null; exit 130" INT TERM
+    wait $pid
+    local st=$?
+    trap - INT TERM
+    kill $wd 2>/dev/null
+    wait $wd 2>/dev/null
+    return $st
+}
+
 EXPECTED_ARGS=3
 if [ $# -ne $EXPECTED_ARGS ]; then
   echo "ERROR    : wrong number of arguments"
@@ -89,9 +118,9 @@ if [ "${VERILOG_SIMULATOR:-iverilog}" = iverilog ]; then
 
     if [[ $(uname -s) == CYGWIN* ]];
     then
-     	vvp.exe ./simv
+     	arv_sim_guard vvp.exe ./simv
     else
-        ./simv
+        arv_sim_guard ./simv
     fi
 
 elif [ "$VERILOG_SIMULATOR" = verilator ]; then
@@ -106,7 +135,7 @@ elif [ "$VERILOG_SIMULATOR" = verilator ]; then
         $vargs +incdir+. "$(dirname "$(realpath "$0")")/cov_public.vlt" -f $SUBMIT_F \
         --top-module tb_belenos --Mdir obj_dir -o simv > verilator_build.log 2>&1 \
         || { cat verilator_build.log; exit 1; }
-    ./obj_dir/simv +verilator+rand+reset+1
+    arv_sim_guard ./obj_dir/simv +verilator+rand+reset+1
 
 else
 

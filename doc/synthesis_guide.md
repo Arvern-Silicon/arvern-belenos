@@ -34,15 +34,18 @@ timing constraints an SoC needs for a belenos instance are in the
 
 | Sweep | |
 |---|---|
-| Date | 2026-11-12 |
-| Library (class, corner) | 130 nm standard cells, SVT and LVT, slow corner (1.35 V, 125 °C) |
-| Clock period (`hclk_i`, `dpi_pclk_i`) | 9.0 ns (111 MHz), met in every configuration |
-| DFT | scan inserted (multiplexed flip-flops, one clock per chain), no DRC violation |
+| Library (class, corner) | standard cells, SVT and LVT, slow corner |
+| Clock period, `hclk_i` | the period the library set-up defines (`CLOCK_PERIOD`), met in every configuration |
+| Clock period, `dpi_pclk_i` | `PCLK_PERIOD` (`constraints_dpi.tcl`): the 720p60 pixel-clock period unless the library set-up sets it, met in every configuration |
+| DFT | scan inserted (multiplexed flip-flops, one clock per chain), no DFT rule violation |
 
-Every figure is in NAND2-equivalent kGates, without the VRAM, LUT and line-buffer macros,
-with the same library and constraints, and **without a display driver** (`DIF_TYPE` 0, the
-[BDI](display_interface.md) exported): the driver a panel needs is added from the
-[display driver](#14-display-drivers) table. The other integration parameters are the
+The published areas are taken at the clock period the measuring library set-up defines. That
+set-up is not in the repository: `CLOCK_PERIOD` in your own set-up sets your period
+([library set-up](#3-library-set-up)), and the areas move with it.
+
+Every figure is in NAND2-equivalent kGates and excludes the VRAM, LUT and line-buffer
+macros and **the display driver** (`DIF_TYPE` 0, the [BDI](display_interface.md)
+exported): add the driver a panel needs from the [display driver](#14-display-drivers) table. The other integration parameters are the
 defaults (38400-word VRAM, `DIM_W` = 10).
 
 ### 1.2 Area per persona and block
@@ -72,13 +75,12 @@ The five [personas](integration_guide.md#21-personas):
 | **Total (kGates)** | **14.0** | **38.6** | **67.3** | **94.5** | **122.8** |
 | Combinational | 5.3 | 18.8 | 34.7 | 50.2 | 67.3 |
 | Sequential | 8.8 | 19.8 | 32.6 | 44.3 | 55.5 |
-| Flop count | 895 | 2,260 | 3,717 | 5,069 | 6,553 |
+| Flop count | 895 | 2 260 | 3 717 | 5 069 | 6 553 |
 
 ### 1.3 Feature cost
 
-From the smallest build to the largest, one feature added at each step: each row is the
-build of the row above plus that feature, and the personas are the bold rows. A step is
-measured on top of the steps before it; features that share logic would show slightly
+Each row is the build of the row above plus one feature, from the smallest build to the
+largest; the personas are the bold rows. Features that share logic would show slightly
 different steps in another order.
 
 | Step | Adds (kGates) | Total (kGates) |
@@ -105,12 +107,12 @@ The second LUT bank (`LUT_BANKS`) costs no logic: it doubles the LUT macro (512 
 
 Alpha blending includes the RGB565A8 sources and the `MIX5` blend rule. Bilinear
 sampling costs less without blending (opaque filtering only, no transparent border, no
-RGB565A8 taps): `classic` with `GPU_BILINEAR_EN` (`classic_bil_bdi`) is 76.0 kGates,
-+8.7 on `classic`.
+RGB565A8 taps): `classic` with `GPU_BILINEAR_EN` (`classic_bil_bdi`) is 76.1 kGates,
++8.8 on `classic`.
 
 ### 1.4 Display drivers
 
-What each built-in driver adds to a build without one (`classic`, `DIF_TYPE` 0); a row
+Each built-in driver's cost on top of a build without one (`classic`, `DIF_TYPE` 0). A row
 starting with + is an option of the driver above it, measured on top of it:
 
 | Display driver | Adds (kGates) |
@@ -122,7 +124,7 @@ starting with + is an option of the driver above it, measured on top of it:
 | DPI, nearest-neighbour scaler (`DPI_SCALER` 1, the default) | +14.5 |
 | DPI, nearest and bilinear scaler (`DPI_SCALER` 2) | +21.2 |
 | + panel timing on its own pixel clock (`DPI_PCLK_SEP` 1) | +0.2 |
-| HDMI without DDC nor data islands (`DIF_TYPE` 5, `DPI_DDC_EN` 0, `DPI_ISLAND_EN` 0) | +15.6 |
+| HDMI without DDC or data islands (`DIF_TYPE` 5, `DPI_DDC_EN` 0, `DPI_ISLAND_EN` 0) | +15.6 |
 | HDMI with DDC and data islands (the defaults) | +17.4 |
 | + panel timing on its own pixel clock (`DPI_PCLK_SEP` 1) | +0.4 |
 | + audio (`DPI_AUDIO_EN` 1) | +9.6 |
@@ -132,21 +134,22 @@ The DPI and HDMI line buffers are macros, outside these figures
 
 ### 1.5 Regenerating the tables
 
-The tables are the output of `synthesis/synopsys/doc_area_tables.py`, pasted as they
-are, after a sweep with the library and period stated above. The build of each row is
+The tables are the unedited output of `synthesis/synopsys/doc_area_tables.py`, which
+reads `results_sweep/<label>/` after a sweep with the library set-up and clock period of
+[sweep conditions](#11-sweep-conditions). The build of each row is
 named in the script; the steps between the personas are the synthesis-only
 configurations `AREA_STEPS` of `sim/rtl_sim/bin/rtl_configs.py`:
 
 ```bash
 cd synthesis/synopsys
 ./run_syn -rtl_config light_bdi,lut2_bdi,gpu_bdi,xy_bdi,grad_bdi,line_bdi,remap_bdi,mplane_bdi,\
-imm_bdi,dif0,blend_bdi,fifo16_bdi,performance_bdi,tri_bdi,ultra_bdi,classic,dif1,dif3,\
+imm_bdi,dif0,blend_bdi,fifo16_bdi,runahead_bdi,performance_bdi,tri_bdi,ultra_bdi,classic_bil_bdi,classic,dif1,dif3,\
 dif4_noscale,dif4,dif4_bilinear,dif4_pclk,dif5_noddc,dif5,hdmi_pclk,dif5_audio
 python3 doc_area_tables.py               # the block table of the five personas
 python3 doc_area_tables.py --features    # the feature steps and the display drivers
 ```
 
-How to run a synthesis: [flow overview](#2-flow-overview) and [running](#4-running).
+Running a synthesis is described in the [flow overview](#2-flow-overview) and in [running](#4-running).
 
 ---
 
@@ -168,14 +171,15 @@ technology library setup, which the repository does not ship:
 
 1. Copy `libraries/setup_lib_example.tcl` to `libraries/setup_<flavour>.tcl` and rename its
    namespace from `lib_example` to `<flavour>` (`library.tcl` reads the variables as
-   `<flavour>::LIB_WC_FILE`, ...). The default flavour is `lib_default`: a clean clone has no
-   `libraries/setup_lib_default.tcl` (it is git-ignored), so a bare `./run_syn` stops with
-   "Unknown library flavor" until it is created.
+   `<flavour>::LIB_WC_FILE`, ...). The default flavour is `lib_default`; until
+   `libraries/setup_lib_default.tcl` exists (the repository does not ship it), a bare
+   `./run_syn` stops with "Unknown library flavor".
 2. Fill in the worst- and best-case libraries (`.db`, a list for several Vt variants) and
    their names, the operating conditions, the wire-load model and the name of the
    library's smallest NAND2 cell (the area unit of the reports).
 3. Optionally set `CLOCK_PERIOD` (ns) in the namespace. Without it `constraints.tcl` uses
-   **15 ns (66 MHz)** for `hclk_i`.
+   15 ns for `hclk_i`; `constraints_dpi.tcl` uses 13.468 ns for `dpi_pclk_i` unless
+   `PCLK_PERIOD` is set.
 
 ---
 
@@ -196,23 +200,23 @@ technology library setup, which the repository does not ship:
 
 ## 5. Constraints
 
-The constraints are `constraints.tcl` (clocks, and with `DIF_TYPE` 4/5 and
-`DPI_PCLK_SEP = 1` the pixel clock and `constraints_dpi.tcl`, the crossings) and
-`constraints_ports.tcl` (port delays, the false paths of the asynchronous inputs and,
-with `ASYNC_RST_EN = 1`, of the resets); an SoC uses its own, see the
+The flow's constraints are in three files. `constraints.tcl` holds the clocks and, with
+`DIF_TYPE` 4 or 5 and `DPI_PCLK_SEP = 1`, sources `constraints_dpi.tcl`, which defines the
+pixel clock and constrains the crossings of that build (through
+`rtl/constraints/belenos_dpi_dc.sdc`). `constraints_ports.tcl` holds the port delays and
+the false paths of the asynchronous inputs and, with `ASYNC_RST_EN = 1`, of the resets.
+An SoC uses its own constraints: see the
 [integration guide](integration_guide.md#7-timing-constraints).
 
 ---
 
 ## 6. Output files
 
-Outputs: `results/` (`synthesis.log`, `belenos.gate.v`, `report.area_analysis.txt`,
+A run writes `results/` (`synthesis.log`, `belenos.gate.v`, `report.area_analysis.txt`,
 `report.timing_analysis.txt`, `report.dft_drc`, ...). Every run ends with a one-line
 summary (`WNS`, `TNS`, gates, `warn`, `err`, `waive`): a run passes with `err=0` and
-`warn=0`, the warnings matched by `waivers.txt` being counted apart. The [area tables](#1-area-results)
-are rendered from a sweep by
-`python3 doc_area_tables.py` (the five personas) and `python3 doc_area_tables.py
---features` (the cost of each feature), which read `results_sweep/<label>/`.
+`warn=0`; the warnings matched by `waivers.txt` are counted in `waive`. The area tables
+are regenerated as described in [Regenerating the tables](#15-regenerating-the-tables).
 
 ---
 
